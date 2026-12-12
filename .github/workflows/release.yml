@@ -58,7 +58,7 @@ jobs:
           node scripts/package-release.mjs "v$env:HERMES_SENDER_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-FileHash release/hermes-sender-setup.exe -Algorithm SHA256 | Select-Object Algorithm, Hash
-      - if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && inputs.rights_verified }}
+      - if: ${{ github.event_name == 'workflow_dispatch' && inputs.rights_verified }}
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
