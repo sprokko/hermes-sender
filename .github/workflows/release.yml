@@ -94,6 +94,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $hash = (Get-FileHash release/hermes-sender-setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  hermes-sender-setup.exe" | Set-Content release/hermes-sender-setup.exe.sha256 -Encoding ascii
+          Get-Content release/*.sha256
       - name: Verify Windows metadata and silent installation
         shell: pwsh
         run: ./scripts/verify-windows-installer.ps1

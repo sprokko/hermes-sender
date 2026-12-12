@@ -2,9 +2,13 @@ $ErrorActionPreference = 'Stop'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $installer = (Resolve-Path 'release/hermes-sender-setup.exe').Path
 $tray = (Resolve-Path 'windows/tray/publish/hermes-sender.exe').Path
+$metadata = @()
 foreach ($file in @($installer, $tray)) {
-    $info = (Get-Item $file).VersionInfo
-    if ($info.ProductName -ne 'hermes sender') { throw "Incorrect product name: $file" }
+    $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($file)
+    $entry = @{ file = (Split-Path $file -Leaf); productName = $info.ProductName; productVersion = $info.ProductVersion; fileVersion = $info.FileVersion; signature = (Get-AuthenticodeSignature $file).Status.ToString() }
+    $metadata += $entry
+    $entry | ConvertTo-Json -Compress | Write-Host
+    if ($info.ProductName -ne 'hermes sender') { throw "Incorrect product name '$($info.ProductName)': $file" }
     if ($info.ProductVersion -ne $version) { throw "Incorrect product version $($info.ProductVersion): $file" }
 }
 $target = Join-Path $env:RUNNER_TEMP 'hermes sender installer validation'
@@ -18,5 +22,5 @@ foreach ($file in @('runtime/node.exe', 'hermes-sender.exe', 'launcher.mjs', 'as
     if (-not (Test-Path (Join-Path $target $file))) { throw "Missing installed file: $file" }
 }
 if ((Get-FileHash (Join-Path $target 'assets/hermes-sender.ico')).Hash -ne (Get-FileHash 'assets/hermes-sender.ico').Hash) { throw 'Official icon mismatch' }
-@{ version = $version; platform = 'win-x64'; installer = 'passed'; trayMetadata = 'passed'; logo = 'passed' } | ConvertTo-Json | Set-Content reports/installer-verification.json
+@{ version = $version; platform = 'win-x64'; installer = 'passed'; trayMetadata = 'passed'; logo = 'passed'; metadata = $metadata } | ConvertTo-Json | Set-Content reports/installer-verification.json
 Write-Host "Verified hermes sender $version Windows installer and tray metadata."
