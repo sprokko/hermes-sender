@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, type FieldMapping, type LocalSettingsView, type SetupPlan, type SpaceInfo } from '../api';
+import { api, ApiError, type FieldMapping, type LocalSettingsView, type SetupPlan, type SpaceInfo } from '../api';
 import { Chip } from '../components/Badges';
 import { Loaded } from '../components/Loaded';
 import { Notice } from '../components/Notice';
 import { errorText } from '../format';
 import { Link, navigate, path } from '../router';
 import { useAsync } from '../useAsync';
+import { JiraFieldCombobox } from '../components/JiraFieldCombobox';
+import { CONTENT_MAPPING_FIELDS } from '../components/JiraMapping';
 
 const STEPS = ['Jira', 'IA', 'Caselle', 'Spazi', 'Preparazione', 'Mappatura'] as const;
 
@@ -185,6 +187,7 @@ function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; on
         <>
           <button className="btn" onClick={onBack}>Indietro</button>
           <button className="btn" disabled={busy} onClick={() => void check()}>Verifica il comando</button>
+          <button className="btn" disabled={busy} onClick={onSaved}>Continua senza IA (testi Jira)</button>
           <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>Salva e continua</button>
         </>
       }
@@ -425,6 +428,7 @@ const MAP_FIELDS: { key: keyof FieldMapping; label: string; required?: boolean; 
   { key: 'language', label: 'Lingua', hint: 'altrimenti campo «Outreach lingua»' },
   { key: 'country', label: 'Paese', hint: 'aiuta a capire la lingua' },
   { key: 'source', label: 'Provenienza', hint: 'altrimenti campo «Outreach provenienza»' },
+  ...CONTENT_MAPPING_FIELDS.map((f) => ({ ...f, hint: 'per la modalità testi precompilati in Jira' })),
 ];
 const GUESS: Record<string, RegExp> = {
   email: /e-?mail|posta/i, firstName: /^(nome|first.?name)$/i, lastName: /cognome|last.?name|surname/i,
@@ -433,7 +437,13 @@ const GUESS: Record<string, RegExp> = {
 
 function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>; onBack: () => void }) {
   const keys = useMemo(() => Object.entries(choices).filter(([, c]) => c.enabled).map(([k]) => k), [choices]);
-  const fields = useAsync(() => api.setup.fields(), []);
+  const fields = useAsync(async () => Object.fromEntries(await Promise.all(keys.map(async (k) => {
+    const [list, config] = await Promise.all([api.setup.fields(k), api.config(k).catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    })]);
+    return [k, { list, config }] as const;
+  }))), [keys.join(',')]);
   const [maps, setMaps] = useState<Record<string, Record<string, string>>>({});
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -442,12 +452,15 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
   // Suggest a field for each attribute from its name, once the list is there.
   useEffect(() => {
     if (!fields.data) return;
-    const guess: Record<string, string> = {};
-    for (const m of MAP_FIELDS) {
-      const found = fields.data.find((f) => !/^Outreach /.test(f.name) && GUESS[m.key]!.test(f.name));
-      if (found) guess[m.key] = found.id;
-    }
-    setMaps((cur) => Object.fromEntries(keys.map((k) => [k, { ...guess, ...cur[k] }])));
+    setMaps((cur) => Object.fromEntries(keys.map((k) => {
+      const guess: Record<string, string> = {};
+      const list = [...(fields.data![k]?.list ?? [])].sort((a, b) => Number(b.projectAvailable === true) - Number(a.projectAvailable === true));
+      for (const m of MAP_FIELDS) {
+        const found = list.find((f) => !/^Outreach /.test(f.name) && GUESS[m.key]?.test(f.name));
+        if (found) guess[m.key] = found.id;
+      }
+      return [k, { ...guess, ...fields.data![k]?.config?.fieldMap, ...cur[k] }];
+    })));
   }, [fields.data, keys.join(',')]);
 
   const complete = keys.length > 0 && keys.every((k) => maps[k]?.email);
@@ -457,7 +470,7 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
     const results: typeof outcome = {};
     for (const k of keys) {
       const c = choices[k]!;
-      const map = Object.fromEntries(Object.entries(maps[k] ?? {}).filter(([, v]) => v)) as unknown as FieldMapping;
+      const map = Object.fromEntries(MAP_FIELDS.map((m) => [m.key, maps[k]?.[m.key]]).filter(([, v]) => v)) as unknown as FieldMapping;
       try {
         const res = await api.setup.apply(k, { confirm: true, company: c.company.trim(), mailbox: c.mailbox, defaultLanguage: c.language, fieldMap: map });
         results[k] = { ok: true, text: 'Spazio pronto.', manual: res.manualSteps };
@@ -493,17 +506,15 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
                   {MAP_FIELDS.map((m) => (
                     <div className="field" key={m.key}>
                       <label htmlFor={`map-${k}-${m.key}`}>{m.label}{m.required ? ' *' : ''}</label>
-                      <select id={`map-${k}-${m.key}`} value={maps[k]?.[m.key] ?? ''} onChange={(e) => setMaps({ ...maps, [k]: { ...maps[k], [m.key]: e.target.value } })}>
-                        <option value="">{m.required ? 'Scegli un campo…' : 'Nessuno'}</option>
-                        {list.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.id})</option>)}
-                      </select>
+                      <JiraFieldCombobox id={`map-${k}-${m.key}`} value={maps[k]?.[m.key] ?? ''} fields={list[k]?.list ?? []} required={m.required ?? false}
+                        onChange={(v) => setMaps({ ...maps, [k]: { ...maps[k], [m.key]: v } })} />
                       <span className="hint">{m.hint}</span>
                     </div>
                   ))}
                 </div>
                 {outcome[k] && (
                   <Notice tone={outcome[k]!.ok ? 'ok' : 'bad'} live={outcome[k]!.ok} title={outcome[k]!.ok ? `Spazio ${k} pronto` : `Spazio ${k}: non riuscito`}>
-                    {outcome[k]!.text}
+                    {outcome[k]!.text} Puoi scegliere la modalità testi Jira nelle impostazioni dello spazio.
                     {outcome[k]!.manual && outcome[k]!.manual!.length > 0 && (
                       <details><summary>Ancora da fare a mano in Jira</summary><ul>{outcome[k]!.manual!.map((s) => <li key={s}>{s}</li>)}</ul></details>
                     )}

@@ -7,6 +7,7 @@ import { Loaded } from '../components/Loaded';
 import { Notice } from '../components/Notice';
 import { McpConnect } from '../components/McpConnect';
 import { Webhooks } from '../components/Webhooks';
+import { JiraMapping } from '../components/JiraMapping';
 import { useSpaces } from '../components/spaces';
 import { errorText, fmtDateTime, languageName } from '../format';
 import { useAsync } from '../useAsync';
@@ -32,6 +33,7 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
       <Loaded state={config} what="le impostazioni dello spazio">
         {(cfg) => (
           <>
+            <JiraMapping key={spaceKey} cfg={cfg} onSaved={(c) => config.set(c)} />
             <AutoMode cfg={cfg} onSaved={(c) => { config.set(c); shell.reload(); }} />
             <ExternalApproval cfg={cfg} onSaved={(c) => config.set(c)} />
             <LeaseSection spaceKey={spaceKey} space={space} onChanged={refresh} />

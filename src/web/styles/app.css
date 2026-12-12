@@ -279,3 +279,11 @@ dialog.dialog::backdrop { background: rgb(27 35 32 / 0.55); }
 .job:last-child { border-bottom: 0; }
 .check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--s-2); list-style: none; padding: 0; margin: 0; }
 .check-grid li { display: flex; gap: var(--s-2); align-items: baseline; padding: var(--s-2) var(--s-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.jira-combobox { position: relative; min-width: 0; }
+.jira-combobox-control { display: flex; align-items: center; gap: .35rem; border: 1px solid var(--line); border-radius: 6px; padding: .2rem .4rem; background: var(--surface, #fff); }
+.jira-combobox-control:focus-within { outline: 2px solid var(--accent, #376fbd); outline-offset: 1px; }
+.jira-combobox-control input { flex: 1; min-width: 0; border: 0; outline: 0; padding: .45rem 0; background: transparent; color: inherit; font: inherit; }
+.jira-combobox-list { position: absolute; z-index: 20; top: 100%; left: 0; right: 0; max-height: 18rem; overflow: auto; margin: .25rem 0; padding: .3rem; list-style: none; background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px #0002; }
+.jira-combobox-list li { padding: .5rem; cursor: pointer; overflow-wrap: anywhere; }
+.jira-combobox-list li span { display: block; }
+.jira-combobox-list li[data-active="true"], .jira-combobox-list li:hover { background: var(--bg, #eef3f8); }

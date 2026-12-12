@@ -204,7 +204,8 @@ export interface SetupPlan {
   manualSteps: string[];
 }
 
-export type FieldMapping = { email: string; firstName?: string; lastName?: string; company?: string; language?: string; country?: string; source?: string };
+export type FieldMapping = Pick<SpaceConfig['fieldMap'], 'email' | 'firstName' | 'lastName' | 'company' | 'language' | 'country' | 'source' | 'emailBody' | 'followup1Body' | 'followup2Body' | 'emailSubject'>;
+export interface JiraFieldOption { id: string; name: string; custom?: boolean; projectAvailable?: boolean | null }
 
 export interface GenerateRequest {
   kind: TemplateKind;
@@ -226,6 +227,8 @@ export const api = {
   /** The whole email (sample body, signature, opt-out line) as it will be sent; nothing is written. */
   previewEmail: (key: string, signatureHtml: string, style: EmailStyle) =>
     call<{ html: string; text: string }>('POST', `/api/spaces/${enc(key)}/email/preview`, { signatureHtml, style }),
+  previewJiraEmail: (key: string, issueKey: string, kind: TemplateKind) =>
+    call<{ html: string; text: string; subject: string; to: string }>('GET', `/api/spaces/${enc(key)}/leads/${enc(issueKey)}/preview?kind=${kind}`),
   badges: (key: string) => call<Badges>('GET', `/api/spaces/${enc(key)}/badges`),
 
   conversations: (key: string, filter?: ConversationFilter) =>
@@ -290,7 +293,7 @@ export const api = {
       call<{ mailbox: { address: string } }>('POST', '/api/setup/mailboxes', b),
     testMailbox: (address: string) =>
       call<{ smtp: 'ok' | 'fail' | 'unknown'; imap: 'ok' | 'fail'; imapError?: string }>('POST', `/api/setup/mailboxes/${enc(address)}/test`),
-    fields: () => call<{ fields: { id: string; name: string; custom: boolean }[] }>('GET', '/api/setup/fields').then((r) => r.fields),
+    fields: (project?: string) => call<{ fields: JiraFieldOption[] }>('GET', `/api/setup/fields${project ? `?project=${enc(project)}` : ''}`).then((r) => r.fields),
     plan: (key: string) => call<{ plan: SetupPlan }>('GET', `/api/setup/spaces/${enc(key)}/plan`).then((r) => r.plan),
     apply: (key: string, b: { confirm: true; company: string; mailbox: string; defaultLanguage: string; offer?: string; skipRoleAddresses?: boolean; fieldMap: FieldMapping }) =>
       call<{ ok: true; config: SpaceConfig; manualSteps: string[] }>('POST', `/api/setup/spaces/${enc(key)}/apply`, b),
