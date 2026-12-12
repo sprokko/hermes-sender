@@ -5,11 +5,12 @@ $tray = (Resolve-Path 'windows/tray/publish/hermes-sender.exe').Path
 $metadata = @()
 foreach ($file in @($installer, $tray)) {
     $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($file)
-    $entry = @{ file = (Split-Path $file -Leaf); productName = $info.ProductName; productVersion = $info.ProductVersion; fileVersion = $info.FileVersion; signature = (Get-AuthenticodeSignature $file).Status.ToString() }
+    $entry = @{ file = (Split-Path $file -Leaf); productName = ([string]$info.ProductName).TrimEnd(); productVersion = ([string]$info.ProductVersion).TrimEnd(); fileVersion = ([string]$info.FileVersion).TrimEnd(); signature = (Get-AuthenticodeSignature $file).Status.ToString() }
     $metadata += $entry
     $entry | ConvertTo-Json -Compress | Write-Host
-    if ($info.ProductName -ne 'hermes sender') { throw "Incorrect product name '$($info.ProductName)': $file" }
-    if ($info.ProductVersion -ne $version) { throw "Incorrect product version $($info.ProductVersion): $file" }
+    # Inno Setup reserves fixed-size version resources with trailing spaces.
+    if ($entry.productName -ne 'hermes sender') { throw "Incorrect product name '$($info.ProductName)': $file" }
+    if ($entry.productVersion -ne $version) { throw "Incorrect product version $($info.ProductVersion): $file" }
 }
 $target = Join-Path $env:RUNNER_TEMP 'hermes sender installer validation'
 $log = Join-Path (Get-Location) 'reports/installer.log'
