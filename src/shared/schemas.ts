@@ -81,9 +81,9 @@ export const DEFAULT_EMAIL_STYLE: EmailStyle = { font: 'arial', sizePx: 14, colo
 
 export const jiraContentSchema = z.object({
   subjectMode: z.enum(['field', 'fixed']).default('field'),
-  fixedSubject: z.string().max(300).default(''),
+  fixedSubject: z.string().max(300).refine((value) => !/[\r\n]/.test(value), 'L’oggetto deve essere su una sola riga').default(''),
   /** Literal footer configured by the operator; never translated by AI. */
-  optOutLine: z.string().min(1).max(2000).default('Se non desidera ricevere altre comunicazioni, risponda a questa email scrivendo «disiscrivimi».'),
+  optOutLine: z.string().min(1).max(2000).refine((value) => value.trim() !== '', 'Il testo di disiscrizione non può essere vuoto').default('Se non desidera ricevere altre comunicazioni, risponda a questa email scrivendo «disiscrivimi».'),
 });
 
 export const spaceConfigSchema = z.object({

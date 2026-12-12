@@ -82,7 +82,7 @@ export function JiraMapping({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (cfg:
         {list.some((f) => f.projectAvailable === null) && <Notice tone="warn">Jira non ha fornito i campi disponibili nel progetto: puoi cercare in tutti i campi del sito.</Notice>}
         <div className="form-grid">{MAPPING_FIELDS.map((m) => <div className="field" key={m.key}>
           <label htmlFor={`settings-map-${m.key}`}>{m.label}{m.required ? ' *' : ''}</label>
-          <JiraFieldCombobox id={`settings-map-${m.key}`} fields={list} value={map[m.key] ?? ''} required={m.required ?? false}
+          <JiraFieldCombobox id={`settings-map-${m.key}`} label={m.label} fields={list} value={map[m.key] ?? ''} required={m.required ?? false}
             onChange={(v) => { setMap({ ...map, [m.key]: v }); changed(); }} />
         </div>)}</div>
       </>}

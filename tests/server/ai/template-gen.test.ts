@@ -324,6 +324,19 @@ describe('ensureLanguage and the language gate', () => {
     return { jobs: runner, store, client, ...extra };
   }
 
+  it('does not prepare or translate anything for a Jira content project', async () => {
+    await setup();
+    const configIssue = fake.issues.find((issue) => issue.properties.has('lead-outreach.config'))!;
+    const config = configIssue.properties.get('lead-outreach.config') as object;
+    configIssue.properties.set('lead-outreach.config', { ...config, preparationMode: 'jira' });
+    const provider = fakeAi(() => { throw new Error('No AI installed'); });
+    const runner = makeRunner(provider);
+    await ensureLanguage(deps(runner), 'LO', 'es');
+    await runner.runPending();
+    expect(runner.list()).toHaveLength(0);
+    expect(provider.prompts).toHaveLength(0);
+  });
+
   it('is not ready for a new language, queues each job once, and becomes ready after the jobs ran', async () => {
     await setup();
     const runner = makeRunner(ai());

@@ -8,8 +8,8 @@ export function searchJiraFields(fields: JiraFieldOption[], query: string): Jira
 }
 
 /** Editable WAI-ARIA combobox. The saved ID is independent from the search text. */
-export function JiraFieldCombobox({ id, fields, value, onChange, required = false }: {
-  id: string; fields: JiraFieldOption[]; value: string; onChange: (id: string) => void; required?: boolean;
+export function JiraFieldCombobox({ id, label = id, fields, value, onChange, required = false }: {
+  id: string; label?: string; fields: JiraFieldOption[]; value: string; onChange: (id: string) => void; required?: boolean;
 }) {
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -36,8 +36,8 @@ export function JiraFieldCombobox({ id, fields, value, onChange, required = fals
             else if (e.key === 'Escape') { e.preventDefault(); setOpen(false); setQuery(''); }
             else if (open && (e.key === 'Home' || e.key === 'End')) { e.preventDefault(); setActive(e.key === 'Home' ? 0 : Math.max(0, options.length - 1)); }
           }} />
-        {value && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Cancella selezione ${id}`} onClick={() => choose('')}>×</button>}
-        <button type="button" className="btn btn-ghost btn-sm" aria-label={`Apri elenco ${id}`} aria-expanded={open} onClick={() => { setOpen(!open); setQuery(''); setActive(0); input.current?.focus(); }}>▾</button>
+        {value && <button type="button" className="btn btn-ghost btn-sm" aria-label={`Cancella selezione ${label}`} onClick={() => choose('')}>×</button>}
+        <button type="button" className="btn btn-ghost btn-sm" aria-label={`Apri elenco ${label}`} aria-expanded={open} onClick={() => { setOpen(!open); setQuery(''); setActive(0); input.current?.focus(); }}>▾</button>
       </div>
       {open && <ul id={listId} role="listbox" className="jira-combobox-list" aria-label="Campi Jira">
         {!options.length && <li role="presentation" className="muted">Nessun campo trovato</li>}

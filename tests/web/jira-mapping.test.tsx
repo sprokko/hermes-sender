@@ -37,7 +37,7 @@ describe('project email preparation settings', () => {
     selectField('Testo della prima email', 'body');
     selectField('Testo del primo follow-up', 'follow1');
     selectField('Testo del secondo follow-up', 'follow2');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancella selezione settings-map-firstName' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancella selezione Nome' }));
     fireEvent.click(screen.getByRole('button', { name: 'Salva modalità e mappatura' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     const patch = calls.find((c) => c.method === 'PUT')!.body;
@@ -58,7 +58,7 @@ describe('project email preparation settings', () => {
     await screen.findByText(/Oggetto: Literal/);
     expect(screen.getByTitle('Anteprima email Jira').getAttribute('sandbox')).toBe('');
     expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancella selezione settings-map-emailSubject' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancella selezione Oggetto dell’email' }));
     expect((screen.getByRole('button', { name: 'Salva modalità e mappatura' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: 'Mostra anteprima' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByTitle('Anteprima email Jira')).toBeNull();

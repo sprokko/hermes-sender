@@ -636,3 +636,19 @@ describe('Runtime: mailbox pause', () => {
     await r.runtime.stop();
   });
 });
+
+describe('Jira content runtime without an AI provider', () => {
+  it('skips queued AI preparation when the project now uses Jira content', async () => {
+    let aiStarted = 0;
+    const h = rig({ extra: { makeAi: () => { aiStarted++; throw new Error('No AI installed'); } } });
+    const issue = h.fake.issues.find((i) => i.properties.has('lead-outreach.config'))!;
+    issue.properties.set('lead-outreach.config', { ...(issue.properties.get('lead-outreach.config') as object), preparationMode: 'jira' });
+    await h.runtime.start();
+    try {
+      const id = h.runtime.jobs.enqueue({ type: 'generate-templates', params: { spaceKey: 'LO', kind: 'first', language: 'es', count: 20, brief: 'Synthetic offer' } });
+      await h.runtime.jobs.stop();
+      expect(h.runtime.jobs.get(id)?.state).toBe('done');
+      expect(aiStarted).toBe(0);
+    } finally { await h.runtime.stop(); }
+  });
+});

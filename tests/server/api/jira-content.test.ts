@@ -82,3 +82,12 @@ describe('Jira content configuration and preview', () => {
     expect(fallback.json.fields.every((f: { projectAvailable: null }) => f.projectAvailable === null)).toBe(true);
   });
 });
+
+it('rejects whitespace-only opt-out text and multiline fixed subjects without modifying saved configuration', async () => {
+  const h = await makeHarness();
+  h.seedSpace();
+  for (const jiraContent of [{ optOutLine: '   ' }, { subjectMode: 'fixed', fixedSubject: 'Line\nBcc: other@example.test' }]) {
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { jiraContent })).status).toBe(400);
+  }
+  expect((await readSpaceConfig(h.client, 'LO'))?.preparationMode).toBe('ai');
+});

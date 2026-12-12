@@ -151,6 +151,7 @@ interface Harness {
   leads: Lead[];
   templates: { pick: (kind: TemplateKind) => Template[] };
   cfgs: Record<string, SpaceConfig>;
+  deps: SendLoopDeps;
 }
 
 interface Options {
@@ -167,7 +168,7 @@ function harness(opts: Options = {}): Harness {
   const cfgs: Record<string, SpaceConfig> = {};
   for (const [k, m] of Object.entries(spaces)) cfgs[k] = makeCfg(k, m);
   const mailboxes = new Map<string, MailboxRuntime>();
-  const appendToSent = vi.fn(async (_raw: Buffer) => undefined);
+  const appendToSent = vi.fn<(raw: Buffer) => Promise<undefined>>(async () => undefined);
   const smtp = {
     send: vi.fn(async () => {
       jira.events.push('smtp');
@@ -234,7 +235,7 @@ function harness(opts: Options = {}): Harness {
     ...(opts.events ? { events: opts.events } : {}),
   };
   const loop = new SendLoop(deps);
-  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, pausedMailboxes, markSent, languageReady, loop, leads: [], templates, cfgs };
+  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, pausedMailboxes, markSent, languageReady, loop, leads: [], templates, cfgs, deps };
 }
 
 /** Registers the lead in Jira + cache and queues it. */
@@ -1089,6 +1090,18 @@ describe('Jira precompiled content in the protected send pipeline', () => {
     h.languageReady.mockImplementation(async () => { throw new Error('no AI provider installed'); });
     return h;
   }
+  it('switching back to AI uses the existing templates even when Jira body mappings remain', async () => {
+    const h = jiraHarness();
+    h.cfgs.LO!.preparationMode = 'ai';
+    h.languageReady.mockResolvedValue(true);
+    h.templates.pick = (kind) => [template(kind)];
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Do not use in AI mode' });
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    const mail = await simpleParser(h.appendToSent.mock.calls[0]![0]);
+    expect(mail.text).toContain('Ciao Mario');
+    expect(mail.text).not.toContain('Do not use in AI mode');
+    expect(h.languageReady).toHaveBeenCalled();
+  });
   it('sends exact Jira text with literal placeholders, signature and configured opt-out, without AI prerequisites', async () => {
     const h = jiraHarness();
     h.cfgs.LO!.signatureHtml = '<b>Configured signature</b>';
@@ -1155,6 +1168,7 @@ describe('Jira precompiled content in the protected send pipeline', () => {
     await h.loop.tick(T0);
     h.jira.issues.get('LO-1')![fieldMap.outreachStatus] = { value: 'da contattare' };
     rebuildQueue(h.db, h.leads, T0.plus({ minutes: 10 }));
+    h.loop = new SendLoop(h.deps);
     await h.loop.tick(T0.plus({ minutes: 10 }));
     expect(h.smtp.send).toHaveBeenCalledTimes(1);
     expect(h.db.select().from(sendLog).all()).toHaveLength(1);

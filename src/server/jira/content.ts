@@ -10,8 +10,11 @@ export function jiraContentText(raw: unknown): string | undefined {
   if (!raw || typeof raw !== 'object' || !('type' in raw) || raw.type !== 'doc') return undefined;
   function node(value: unknown): string {
     if (!value || typeof value !== 'object' || !('type' in value)) throw new Error('ADF non valido');
-    const n = value as { type: string; text?: string; content?: unknown[]; attrs?: { text?: string; url?: string; shortName?: string; order?: number } };
-    if (n.type === 'text' && typeof n.text === 'string') return n.text;
+    const n = value as { type: string; text?: string; content?: unknown[]; marks?: { type: string; attrs?: { href?: string } }[]; attrs?: { text?: string; url?: string; shortName?: string; order?: number } };
+    if (n.type === 'text' && typeof n.text === 'string') {
+      const href = n.marks?.find((mark) => mark.type === 'link')?.attrs?.href;
+      return href && href !== n.text ? `${n.text} (${href})` : n.text;
+    }
     if (n.type === 'hardBreak') return '\n';
     if (n.type === 'inlineCard' && n.attrs?.url) return n.attrs.url;
     if (n.type === 'mention' && n.attrs?.text) return n.attrs.text;

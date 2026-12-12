@@ -45,7 +45,9 @@ describe('literal Jira content', () => {
     await expect(prepareJiraContent(client, config, { issueKey: 'XX-1', spaceKey: 'XX', email: 'lead@example.test', status: 'da contattare', threadIds: [], emailBody: 'Text' }, 'first', 'Sender')).rejects.toThrow(/Oggetto/);
   });
   it('defaults legacy configurations to AI without losing their mappings', () => {
-    const { preparationMode: _mode, jiraContent: _content, ...legacy } = cfg();
+    const legacy: Record<string, unknown> = { ...cfg() };
+    delete legacy.preparationMode;
+    delete legacy.jiraContent;
     const parsed = spaceConfigSchema.parse(legacy);
     expect(parsed.preparationMode).toBe('ai');
     expect(parsed.fieldMap).toEqual(legacy.fieldMap);
@@ -57,4 +59,8 @@ it('reads legacy string and ADF thread IDs identically', async () => {
   const plain = '<first@example.test>\n<followup@example.test>';
   expect(readThreadIds(plain)).toEqual(['<first@example.test>', '<followup@example.test>']);
   expect(readThreadIds({ type: 'doc', version: 1, content: [paragraph('<first@example.test>'), paragraph('<followup@example.test>')] })).toEqual(readThreadIds(plain));
+});
+
+it('keeps link destinations when converting ADF to email text', () => {
+  expect(jiraContentText({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Catalogo', marks: [{ type: 'link', attrs: { href: 'https://example.test/catalog' } }] }] }] })).toBe('Catalogo (https://example.test/catalog)');
 });

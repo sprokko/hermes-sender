@@ -506,7 +506,7 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
                   {MAP_FIELDS.map((m) => (
                     <div className="field" key={m.key}>
                       <label htmlFor={`map-${k}-${m.key}`}>{m.label}{m.required ? ' *' : ''}</label>
-                      <JiraFieldCombobox id={`map-${k}-${m.key}`} value={maps[k]?.[m.key] ?? ''} fields={list[k]?.list ?? []} required={m.required ?? false}
+                      <JiraFieldCombobox id={`map-${k}-${m.key}`} label={m.label} value={maps[k]?.[m.key] ?? ''} fields={list[k]?.list ?? []} required={m.required ?? false}
                         onChange={(v) => setMaps({ ...maps, [k]: { ...maps[k], [m.key]: v } })} />
                       <span className="hint">{m.hint}</span>
                     </div>

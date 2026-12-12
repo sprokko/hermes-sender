@@ -941,6 +941,15 @@ describe('Jira content mode reply monitoring', () => {
     expect(h.db.select().from(inboundLog).all()).toHaveLength(1);
     expect(await readDraft(client, h.issue.key)).toBeNull();
   });
+  it.each(['disiscrivimi', 'UNSUBSCRIBE', 'STOP', 'baja'])('honours the literal opt-out reply %s without AI', async (word) => {
+    const h = harness();
+    h.config.preparationMode = 'jira';
+    h.imap.messages = [{ uid: 1, raw: reply({ body: word }) }];
+    await h.loop.runOnce();
+    expect(status(h)).toBe('disiscritto');
+    expect((await readExclusions(client, 'LO')).map((e) => e.address)).toContain('mario@example.it');
+    expect(h.prompts).toHaveLength(0);
+  });
   it('keeps unsubscribe handling active without an AI provider', async () => {
     const h = harness();
     h.config.preparationMode = 'jira';

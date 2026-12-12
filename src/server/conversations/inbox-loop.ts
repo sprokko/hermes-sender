@@ -623,7 +623,8 @@ export class InboxLoop {
     if (lead.status === 'disiscritto') return { kind: 'reply', receivedAt }; // already out: nothing more to do
 
     // 2. Unsubscribe by subject: no AI involved.
-    if (reply.isUnsubscribe) {
+    const literalOptOut = cfg.preparationMode === 'jira' && /^(?:disiscrivimi|disiscrivetemi|unsubscribe|stop|baja|dame de baja|darme de baja)[.!]?$/iu.test(reply.textTrimmed.trim());
+    if (reply.isUnsubscribe || literalOptOut) {
       await this.excludeAll(cfg, [lead.email, reply.from]);
       await setLeadStatus(client, cfg, row.issueKey, 'disiscritto', {}, db);
       emitLeadTransition(this.deps.events, { spaceKey: cfg.spaceKey, issueKey: row.issueKey, from: lead.status, to: 'disiscritto' });
