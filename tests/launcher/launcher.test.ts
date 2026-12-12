@@ -1,5 +1,5 @@
 import { openDb } from '../../src/server/db/index.js';
-import { leadsCache, sendLog } from '../../src/server/db/schema.js';
+import { leadsCache, sendLog, inboundLog, queue, jobs, mailboxState, uiSeen } from '../../src/server/db/schema.js';
 import { loadSettings, saveSettings } from '../../src/server/config/local-settings.js';
 import { getMachine } from '../../src/server/config/machine.js';
 import { execFileSync, spawn } from 'node:child_process';
@@ -274,6 +274,17 @@ function seedInstalledData(dir: string) {
   const db = openDb(join(dir, 'hermes-sender.sqlite'));
   db.insert(leadsCache).values({ issueKey: 'XX-1', spaceKey: 'XX', email: 'lead@example.test', outreachStatus: 'primo contatto inviato', threadMessageIds: ['<sent@example.test>'], updatedAt: '2026-12-01T10:00:00Z' }).run();
   db.insert(sendLog).values({ mailbox: 'sender@example.test', spaceKey: 'XX', issueKey: 'XX-1', recipient: 'lead@example.test', messageId: '<sent@example.test>', kind: 'first', sentAt: '2026-12-01T10:00:00Z', result: 'sent' }).run();
+  const at = new Date().toISOString();
+  db.insert(inboundLog).values({ mailbox: 'sender@example.test', uid: 3, messageId: '<reply@example.test>', issueKey: 'XX-1', kind: 'reply', receivedAt: at, processedAt: at }).run();
+  db.insert(queue).values({ spaceKey: 'XX', issueKey: 'XX-2', kind: 'followup1', dueAt: at, state: 'pending' }).run();
+  db.insert(jobs).values({ type: 'generate-templates', params: '{"spaceKey":"XX"}', state: 'done', updatedAt: at }).run();
+  db.insert(mailboxState).values({ mailbox: 'sender@example.test', lastUid: 3, uidValidity: '123' }).run();
+  db.insert(uiSeen).values({ spaceKey: 'XX', issueKey: 'XX-1', seenAt: at }).run();
+  const conversation = db.select().from(inboundLog).all();
+  const pending = db.select().from(queue).all();
+  const aiJobs = db.select().from(jobs).all();
+  const cursor = db.select().from(mailboxState).all();
+  const seen = db.select().from(uiSeen).all();
   const history = db.select().from(sendLog).all();
   const leads = db.select().from(leadsCache).all();
   db.$client.close();
@@ -286,6 +297,11 @@ function seedInstalledData(dir: string) {
     expect(getMachine(dir).id).toBe(machine.id);
     const reopened = openDb(join(dir, 'hermes-sender.sqlite'));
     try {
+      expect(reopened.select().from(inboundLog).all()).toEqual(conversation);
+      expect(reopened.select().from(queue).all()).toEqual(pending);
+      expect(reopened.select().from(jobs).all()).toEqual(aiJobs);
+      expect(reopened.select().from(mailboxState).all()).toEqual(cursor);
+      expect(reopened.select().from(uiSeen).all()).toEqual(seen);
       expect(reopened.select().from(sendLog).all()).toEqual(history);
       expect(reopened.select().from(leadsCache).all()).toEqual(leads);
     } finally { reopened.$client.close(); }
@@ -303,6 +319,8 @@ describe('launcher pure helpers', () => {
     expect(compareSemver('0.2.0', '0.10.0')).toBe(-1);
     expect(compareSemver('v0.2.0', '0.2.0')).toBe(0);
     expect(compareSemver('1.0.0', '0.99.99')).toBe(1);
+    expect(isNewerVersion('1.0.0', '0.3.0')).toBe(true);
+    expect(isNewerVersion('1.4.0', '0.3.0')).toBe(true);
     expect(isNewerVersion('0.2.1', '0.2.0')).toBe(true);
     expect(isNewerVersion('0.2.0', '0.2.0')).toBe(false);
     expect(isNewerVersion('0.1.9', '0.2.0')).toBe(false);
@@ -396,14 +414,14 @@ describe('launcher end-to-end flows', () => {
     db.prepare('INSERT INTO sample VALUES (?)').run('fake-db-bytes');
     db.close();
 
-    const pkg = buildPackageZip(zipOutDir, '0.4.0', {
-      launcherContent: '// new launcher v0.4.0\n',
+    const pkg = buildPackageZip(zipOutDir, '1.4.0', {
+      launcherContent: '// new launcher v1.4.0\n',
       startCmdContent: '@echo off\r\ntitle Lead Outreach v2\r\n',
     });
     const zipUrl = api.addAsset(pkg.zipName, readFileSync(pkg.zipPath));
     const shaUrl = api.addAsset(pkg.shaName, pkg.sha256Content);
     api.setRelease({
-      tag_name: 'v0.4.0',
+      tag_name: 'v1.4.0',
       draft: false,
       prerelease: false,
       assets: [
@@ -453,31 +471,31 @@ describe('launcher end-to-end flows', () => {
 
     // Verify new version is serving
     const healthAfter = (await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string };
-    expect(healthAfter.version).toBe('0.4.0');
+    expect(healthAfter.version).toBe('1.4.0');
 
     // Verify current.json & update-status.json
-    expect(readCurrentState(rootDir)).toEqual({ current: '0.4.0', previous: '0.3.0', rejected: [] });
+    expect(readCurrentState(rootDir)).toEqual({ current: '1.4.0', previous: '0.3.0', rejected: [] });
     const status = readUpdateStatus(rootDir);
-    expect(status?.current).toBe('0.4.0');
-    expect(status?.latest).toBe('0.4.0');
+    expect(status?.current).toBe('1.4.0');
+    expect(status?.latest).toBe('1.4.0');
     expect(status?.state).toBe('idle');
     expect(status?.error).toBeNull();
     expect(status?.autoUpdate).toBe(true);
     expect(status?.checkedAt).toBeTruthy();
 
     // Verify launcher self-update files copied and logged
-    expect(readFileSync(join(rootDir, 'launcher.mjs'), 'utf8')).toBe('// new launcher v0.4.0\n');
+    expect(readFileSync(join(rootDir, 'launcher.mjs'), 'utf8')).toBe('// new launcher v1.4.0\n');
     expect(readFileSync(join(rootDir, 'start.cmd'), 'utf8')).toBe('@echo off\r\ntitle Lead Outreach v2\r\n');
     expect(logs.some((l) => l.includes('Launcher aggiornato'))).toBe(true);
 
-    // Verify old version 0.0.9 was pruned, keeping only 0.3.0 and 0.4.0
+    // Verify old version 0.0.9 was pruned, keeping only 0.3.0 and 1.4.0
     const keptVersions = readdirSync(join(rootDir, 'versions')).sort();
-    expect(keptVersions).toEqual(['0.3.0', '0.4.0']);
+    expect(keptVersions).toEqual(['0.3.0', '1.4.0']);
 
     // Verify DB backup was created
     const backups = readdirSync(join(dataDir, 'backups'));
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toMatch(/^pre-0\.4\.0-.*\.sqlite$/);
+    expect(backups[0]).toMatch(/^pre-1\.4\.0-.*\.sqlite$/);
     const restored = new DatabaseSync(join(dataDir, 'backups', backups[0]), { readOnly: true });
     expect(restored.prepare('SELECT value FROM sample').get()?.value).toBe('fake-db-bytes');
     restored.close();
@@ -551,10 +569,10 @@ describe('launcher end-to-end flows', () => {
     const port = await getFreePort();
     const api = await startFakeReleaseServer();
 
-    installVersionDir(rootDir, '0.1.0');
-    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.1.0', previous: null, rejected: [] }));
+    installVersionDir(rootDir, '0.3.0');
+    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.3.0', previous: null, rejected: [] }));
 
-    const badPkg = buildPackageZip(zipOutDir, '0.2.0', { healthy: false, serverScript: `
+    const badPkg = buildPackageZip(zipOutDir, '1.4.0', { healthy: false, serverScript: `
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 const db = new DatabaseSync(join(process.env.HERMES_SENDER_DATA_DIR, 'hermes-sender.sqlite'));
@@ -565,7 +583,7 @@ process.exit(1);
     const badZipUrl = api.addAsset(badPkg.zipName, readFileSync(badPkg.zipPath));
     const badShaUrl = api.addAsset(badPkg.shaName, badPkg.sha256Content);
     api.setRelease({
-      tag_name: 'v0.2.0',
+      tag_name: 'v1.4.0',
       assets: [
         { name: badPkg.zipName, browser_download_url: badZipUrl },
         { name: badPkg.shaName, browser_download_url: badShaUrl },
@@ -597,32 +615,32 @@ process.exit(1);
     expect(restoredDb.prepare("SELECT name FROM sqlite_master WHERE name = 'failed_migration'").get()).toBeUndefined();
     restoredDb.close();
 
-    // Back to 0.1.0 and 0.2.0 is rejected
+    // Back to 0.3.0 and 1.4.0 is rejected
     expect(readCurrentState(rootDir)).toEqual({
-      current: '0.1.0',
+      current: '0.3.0',
       previous: null,
-      rejected: ['0.2.0'],
+      rejected: ['1.4.0'],
     });
     const status = readUpdateStatus(rootDir);
     expect(status?.state).toBe('error');
-    expect(status?.current).toBe('0.1.0');
-    expect(status?.rejected).toEqual(['0.2.0']);
-    expect(status?.error).toBe('la versione 0.2.0 non è partita: tornati alla 0.1.0');
+    expect(status?.current).toBe('0.3.0');
+    expect(status?.rejected).toEqual(['1.4.0']);
+    expect(status?.error).toBe('la versione 1.4.0 non è partita: tornati alla 0.3.0');
 
-    // Restored 0.1.0 is healthy again
+    // Restored 0.3.0 is healthy again
     const health = (await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string };
-    expect(health.version).toBe('0.1.0');
+    expect(health.version).toBe('0.3.0');
 
     // A second check against the same rejected release skips it
     const secondCheck = await launcher.checkForUpdates();
     expect(secondCheck.outcome).toBe('rejected');
 
-    // A newer release 0.3.0 is installed despite 0.2.0 being rejected
-    const goodPkg = buildPackageZip(zipOutDir, '0.3.0', { healthy: true });
+    // A newer release 1.4.1 is installed despite 1.4.0 being rejected
+    const goodPkg = buildPackageZip(zipOutDir, '1.4.1', { healthy: true });
     const goodZipUrl = api.addAsset(goodPkg.zipName, readFileSync(goodPkg.zipPath));
     const goodShaUrl = api.addAsset(goodPkg.shaName, goodPkg.sha256Content);
     api.setRelease({
-      tag_name: 'v0.3.0',
+      tag_name: 'v1.4.1',
       assets: [
         { name: goodPkg.zipName, browser_download_url: goodZipUrl },
         { name: goodPkg.shaName, browser_download_url: goodShaUrl },
@@ -632,9 +650,9 @@ process.exit(1);
     const thirdCheck = await launcher.checkForUpdates();
     expect(thirdCheck.outcome).toBe('updated');
     expect(readCurrentState(rootDir)).toEqual({
-      current: '0.3.0',
-      previous: '0.1.0',
-      rejected: ['0.2.0'],
+      current: '1.4.1',
+      previous: '0.3.0',
+      rejected: ['1.4.0'],
     });
   });
 

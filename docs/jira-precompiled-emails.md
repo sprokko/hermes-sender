@@ -1,4 +1,4 @@
-# hermes sender — testi Jira e aggiornamento alla versione 0.4.0
+# hermes sender — testi Jira e aggiornamento alla versione 1.4.0
 
 Questa versione aggiunge una scelta per progetto in **Impostazioni → Preparazione email e mappatura Jira**. Le configurazioni precedenti continuano a usare **Generazione IA**. Puoi cambiare modalità senza eliminare template, firme, offerta, credenziali o mappature.
 
@@ -36,22 +36,22 @@ Il sistema di approvazione e invio delle bozze già presenti resta disponibile. 
 
 ## Aggiornare un’installazione esistente
 
-La versione 0.4.0 è predisposta nel branch di sviluppo; queste istruzioni diventano applicabili dopo l’approvazione e la pubblicazione della release stabile. Non è necessario disinstallare, importare dati o ripetere il wizard.
+La versione 1.4.0 è predisposta nel branch di sviluppo; queste istruzioni diventano applicabili dopo l’approvazione e la pubblicazione della release stabile. Non è necessario disinstallare, importare dati o ripetere il wizard.
 
 1. Avvia **hermes sender** dal collegamento installato, così è attivo anche il launcher degli aggiornamenti.
 2. Vai in **Impostazioni → Aggiornamenti**, abilita **Aggiornamenti automatici** e premi **Controlla ora**. L’app controlla anche all’avvio e ogni sei ore.
-3. Attendi il riavvio e verifica che **Versione in uso** mostri `0.4.0`.
+3. Attendi il riavvio e verifica che **Versione in uso** mostri `1.4.0`.
 4. Controlla il progetto nelle impostazioni: le mappature e le firme precedenti sono conservate e la modalità resta **Generazione IA** finché non scegli **Testi precompilati in Jira**.
 
 La cartella dati resta `%APPDATA%\hermes-sender`, oppure quella già impostata con `HERMES_SENDER_DATA_DIR`. `settings.json`, `machine.json`, il database `hermes-sender.sqlite` e il servizio del portachiavi `hermes-sender` mantengono nomi e percorsi. Account Jira, mailbox e credenziali non vengono riscritti dalla nuova impostazione per progetto. Firme, mappature, limiti e offerta restano nella proprietà di configurazione Jira già usata; template e liste di esclusione non vengono cancellati. Nessuna nuova migrazione SQLite è richiesta.
 
-Il launcher scarica `hermes-sender-v0.4.0-win-x64.zip` e il relativo `.sha256`, verifica l’integrità, ferma ordinatamente il servizio e crea un backup coerente in `backups` nella cartella dati. Le versioni del programma vivono in cartelle separate. Se il nuovo servizio non supera il controllo di avvio, vengono ripristinati database e versione precedente.
+Il launcher scarica `hermes-sender-v1.4.0-win-x64.zip` e il relativo `.sha256`, verifica l’integrità, ferma ordinatamente il servizio e crea un backup coerente in `backups` nella cartella dati. Le versioni del programma vivono in cartelle separate. Se il nuovo servizio non supera il controllo di avvio, vengono ripristinati database e versione precedente.
 
 ## Verifica e distribuzione
 
 I test automatici usano dati sintetici, Jira simulato, provider IA finti e trasporti email finti. Coprono lettura ADF, entrambe le modalità, mappature per progetto, ricerca, tastiera, anteprima senza scritture, invii mancanti, thread, disiscrizioni, risposte e duplicati dopo ricostruzione della coda/riavvio del ciclo di invio. I test del launcher usano un database con lo schema reale dell’app e controllano identità, impostazioni e cronologia dopo aggiornamento e rollback; la versione difettosa cancella deliberatamente dati sintetici prima di fallire, per verificare il ripristino.
 
-Il controllo del pacchetto con `npm run package:release -- --dry-run` verifica che siano presenti le risorse attese e i nomi del pacchetto 0.4.0. Non produce un pacchetto Windows distribuibile su Linux. La build dell’installer e delle dipendenze native Windows va eseguita nel workflow Windows esistente, seguita da una prova su un’installazione Windows di test. Non è stata verificata direttamente l’installazione sul PC dell’utente né usato il suo portachiavi.
+Il controllo del pacchetto con `npm run package:release -- --dry-run` verifica che siano presenti le risorse attese e i nomi del pacchetto 1.4.0. Non produce un pacchetto Windows distribuibile su Linux. La build dell’installer e delle dipendenze native Windows va eseguita nel workflow Windows esistente, seguita da una prova su un’installazione Windows di test. Non è stata verificata direttamente l’installazione sul PC dell’utente né usato il suo portachiavi.
 
 Prima della distribuzione: review del branch, build Windows con pubblicazione disabilitata, prova di aggiornamento su Windows con dati sintetici e verifica dei diritti prevista dal workflow. Tag e pubblicazione della release di produzione richiedono l’approvazione dell’operatore. Non eseguire merge o pubblicazione automaticamente.
 
@@ -61,7 +61,7 @@ Prima della distribuzione: review del branch, build Windows con pubblicazione di
 - `npm run typecheck`: superato.
 - `npm run lint`: superato.
 - `npm run build`: superato.
-- `npm run package:release -- --dry-run`: superato, con nome pacchetto e checksum per 0.4.0.
+- `npm run package:release -- --dry-run`: superato, con nome pacchetto e checksum per 1.4.0.
 - `git diff --check`: superato.
 
 Non sono stati eseguiti i test di integrazione che richiedono GreenMail o il portachiavi reale. Non sono state inviate email reali, letti dati commerciali o pubblicati pacchetti di produzione. La verifica del launcher usa pacchetti sintetici e non sostituisce la prova dell’installer Windows.

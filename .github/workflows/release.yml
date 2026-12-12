@@ -4,19 +4,20 @@ on:
   push:
     branches:
       - feature/hermes-sender-foundation
+      - feature/jira-precompiled-emails
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing stable tag vX.Y.Z to build
+        description: Existing stable tag vX.Y.Z to build (empty for branch validation)
         required: false
         type: string
       rights_verified:
-        description: Redistribution rights verified
+        description: Redistribution rights verified before production publication
         required: true
         default: false
         type: boolean
       publish:
-        description: Publish a production GitHub Release
+        description: Publish a production GitHub Release (requires final approval)
         required: true
         default: false
         type: boolean
@@ -27,7 +28,7 @@ permissions:
 jobs:
   windows-installer:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,16 +40,44 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
       - run: npm ci --ignore-scripts
-      - run: npm test
+      - name: Unit tests, including Windows cmd shim
+        run: npm test -- --reporter=default --reporter=json --outputFile=reports/unit-tests.json
+      - name: Require all Windows unit tests to pass
+        run: node scripts/verify-test-report.mjs reports/unit-tests.json --windows-shim
+      - name: Start isolated GreenMail on loopback
+        shell: pwsh
+        run: |
+          $jar = Join-Path $env:RUNNER_TEMP 'greenmail-standalone-2.1.3.jar'
+          Invoke-WebRequest 'https://repo.maven.apache.org/maven2/com/icegreen/greenmail-standalone/2.1.3/greenmail-standalone-2.1.3.jar' -OutFile $jar
+          if ((Get-FileHash $jar -Algorithm SHA256).Hash -ne '9457fdaf45ded6c87bf84a321a5ced4b4b5e72b1d03686b778df381378afc4c8') { throw 'GreenMail checksum mismatch' }
+          $arguments = @('-Dgreenmail.setup.test.all', '-Dgreenmail.hostname=127.0.0.1', '-Dgreenmail.auth.disabled', '-Dgreenmail.users=test:test@example.com', '-jar', "`"$jar`"")
+          $mail = Start-Process java -ArgumentList $arguments -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP/greenmail.out.log" -RedirectStandardError "$env:RUNNER_TEMP/greenmail.err.log"
+          "GREENMAIL_PID=$($mail.Id)" >> $env:GITHUB_ENV
+          node scripts/wait-test-ports.mjs 3025 3143
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Integration tests with synthetic mail and credentials
+        run: npm run test:integration -- --reporter=default --reporter=json --outputFile=reports/integration-tests.json
+      - name: Require integration tests without skips
+        run: node scripts/verify-test-report.mjs reports/integration-tests.json
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run build
-      - run: dotnet publish windows/tray/hermes-sender-tray.csproj -c Release -o windows/tray/publish
+      - name: Compile tray with application version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          dotnet publish windows/tray/hermes-sender-tray.csproj -c Release -o windows/tray/publish "-p:Version=$version" "-p:InformationalVersion=$version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: npm prune --omit=dev --ignore-scripts
       - shell: pwsh
         run: ./scripts/stage-windows.ps1
-      - shell: pwsh
+      - name: Build installer and update package
+        shell: pwsh
         run: |
           choco install innosetup --no-progress -y
           $env:HERMES_SENDER_VERSION = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -57,15 +86,38 @@ jobs:
           if (-not (Test-Path 'release/hermes-sender-setup.exe')) { throw 'Installer missing' }
           node scripts/package-release.mjs "v$env:HERMES_SENDER_VERSION"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-FileHash release/hermes-sender-setup.exe -Algorithm SHA256 | Select-Object Algorithm, Hash
-      - if: ${{ github.event_name == 'workflow_dispatch' && inputs.rights_verified }}
+          $hash = (Get-FileHash release/hermes-sender-setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  hermes-sender-setup.exe" | Set-Content release/hermes-sender-setup.exe.sha256 -Encoding ascii
+      - name: Verify Windows metadata and silent installation
+        shell: pwsh
+        run: ./scripts/verify-windows-installer.ps1
+      - name: Upgrade installed 0.3.0 with the real Windows update package
+        run: node scripts/verify-packaged-update.mjs
+      - name: Stop isolated GreenMail
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:GREENMAIL_PID) { Stop-Process -Id $env:GREENMAIL_PID -ErrorAction SilentlyContinue }
+      - name: Upload validation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-validation-reports
+          path: |
+            reports/
+            ${{ runner.temp }}/greenmail.*.log
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Upload Windows review artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-release
           path: |
             release/hermes-sender-setup.exe
+            release/hermes-sender-setup.exe.sha256
             release/hermes-sender-v*-win-x64.zip
             release/hermes-sender-v*-win-x64.zip.sha256
+          retention-days: 14
           if-no-files-found: error
 
   publish:
@@ -87,4 +139,4 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh release create "$TAG" release/* --repo "$REPO" --title "$TAG" --verify-tag --generate-notes
+          gh release create "$TAG" release/* --repo "$REPO" --title "hermes sender ${TAG#v}" --verify-tag --generate-notes

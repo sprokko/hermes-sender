@@ -7,6 +7,9 @@
 AppId={{DB98486B-012A-4EBC-B928-4074E2140EB7}
 AppName=hermes sender
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=hermes sender
+VersionInfoProductVersion={#AppVersion}
 AppPublisher=hermes sender
 DefaultDirName={localappdata}\Programs\hermes-sender
 DefaultGroupName=hermes sender
@@ -77,7 +80,7 @@ begin
   AiInfo.Height := ScaleY(170);
   AiInfo.Caption := 'Claude Code: ' + ProviderState('claude') + #13#10 +
     'Codex: ' + ProviderState('codex') + #13#10#13#10 +
-    'Node.js è incluso nell''installazione. Se manca il provider IA desiderato, completa la sua installazione e autenticazione guidata, poi usa il test nella configurazione di hermes sender.';
+    'Node.js è incluso nell''installazione. I progetti con testi precompilati in Jira non richiedono un provider IA. Per la generazione IA, installa e autentica Claude Code o Codex, poi usa il test nella configurazione di hermes sender.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

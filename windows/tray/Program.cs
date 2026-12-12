@@ -135,6 +135,20 @@ internal static class Program
         private async Task RefreshStatusAsync()
         {
             statusItem.Text = await IsReadyAsync() ? "Stato del servizio: attivo" : "Stato del servizio: non disponibile";
+            try
+            {
+                using var response = await Http.GetAsync(new Uri(LocalUrl, "api/health"));
+                if (!response.IsSuccessStatusCode) return;
+                using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+                if (body.RootElement.TryGetProperty("version", out var version))
+                {
+                    var label = $"hermes sender {version.GetString()}";
+                    icon.Text = label.Length > 63 ? "hermes sender" : label;
+                }
+            }
+            catch (HttpRequestException) { }
+            catch (TaskCanceledException) { }
+            catch (JsonException) { }
         }
 
         private static async Task<bool> PostAsync(string route)

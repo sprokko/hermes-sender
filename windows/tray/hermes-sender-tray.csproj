@@ -10,6 +10,14 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>hermes-sender</AssemblyName>
+    <Product>hermes sender</Product>
+    <Title>hermes sender</Title>
+    <Description>hermes sender</Description>
+    <Version>1.4.0</Version>
+    <AssemblyVersion>$(Version).0</AssemblyVersion>
+    <FileVersion>$(Version).0</FileVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <ApplicationIcon>../../assets/hermes-sender.ico</ApplicationIcon>
   </PropertyGroup>
 </Project>

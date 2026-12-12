@@ -14,7 +14,7 @@ Al primo avvio, la configurazione guida la scelta tra Claude Code e Codex, la co
 
 Gli aggiornamenti stabili vengono controllati all'avvio e ogni sei ore. Il launcher verifica SHA-256, crea un backup coerente del database SQLite e torna alla versione precedente se quella nuova non parte. Il controllo manuale e l'interruttore degli aggiornamenti sono in Impostazioni.
 
-La versione 0.4.0 aggiunge le email precompilate nei campi Jira, senza provider IA, e la mappatura ricercabile per progetto. Vedi [configurazione e aggiornamento senza reinstallazione](docs/jira-precompiled-emails.md). Le installazioni esistenti conservano la modalità IA finché non viene cambiata nelle impostazioni.
+La versione 1.4.0 aggiunge le email precompilate nei campi Jira, senza provider IA, e la mappatura ricercabile per progetto. Vedi [configurazione e aggiornamento senza reinstallazione](docs/jira-precompiled-emails.md). Le installazioni esistenti conservano la modalità IA finché non viene cambiata nelle impostazioni.
 
 
 ## Sviluppo
