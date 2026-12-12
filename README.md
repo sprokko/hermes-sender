@@ -1,85 +1,24 @@
-# Lead Outreach
+# hermes sender
 
-App locale per Windows (server Fastify + interfaccia React) che invia email commerciali ai lead degli spazi Jira da caselle IONOS: prima email, follow-up, lettura delle risposte ai propri thread, classificazione con l'IA e bozze da approvare. Progettata per **inviare poco e bene**: la priorità è non finire nello spam.
+![Logo ufficiale di hermes sender](assets/hermes-sender.png)
 
-Tutto gira sul tuo PC: il database è un file SQLite locale e le credenziali (token Jira, password IONOS) stanno nel portachiavi di Windows (Gestione credenziali), mai in file. Il documento di design è in `docs/superpowers/specs/2026-12-07-lead-outreach-design.md`.
+App locale per Windows con server Fastify e interfaccia React. Gestisce lead Jira, caselle IONOS, follow-up, bozze da approvare e controlli di salute della posta. I dati restano sul PC e le credenziali sono conservate nel portachiavi di Windows.
 
-**Vuoi solo vederla?** Vai a [Prova rapida con dati finti](#prova-rapida-con-dati-finti): 5 minuti, nessun account, nessuna email inviata. Per provarla con Jira e una casella vera, senza rischi, segui [Prova reale sui tuoi indirizzi](#prova-reale-sui-tuoi-indirizzi).
+Il progetto deriva da **Lead Outreach** di Franz-89. La cronologia Git e i crediti dell'autore originale sono conservati. I file storici in `docs/` documentano anche il funzionamento dell'applicazione precedente.
 
-## Come funziona, in breve
+## Installazione su Windows 10 e 11 x64
 
-1. I lead sono le issue degli spazi Jira (Hermes Casa, Hermes HR, Stilonit, …). Jira resta la fonte di tutto: stato del lead, storico degli invii, bozze, configurazione condivisa.
-2. Per ogni lead "da contattare" l'app sceglie a rotazione un template nella lingua del lead e lo invia dalla casella IONOS dello spazio, con limiti giornalieri, fasce orarie, pause casuali tra un invio e l'altro e riscaldamento delle caselle nuove. Primo contatto e follow-up (dopo 4 e 9 giorni lavorativi) partono da soli.
-3. L'app legge la posta in arrivo ogni 5 minuti, ma considera **solo le risposte ai propri messaggi**. L'IA locale (Claude Code o Codex) classifica la risposta e scrive una bozza.
-4. Le bozze aspettano la tua **approvazione** (anche in blocco). Le conversazioni concluse non ricevono "grazie"; le richieste di chiamata o incontro vengono segnalate e mai gestite in automatico; le richieste di disiscrizione escludono il lead per sempre.
-5. Una casella con rimbalzi alti o DNS non a posto (SPF, DKIM, DMARC) viene fermata da sola.
+Scarica `hermes-sender-setup.exe` da una release stabile approvata di `sprokko/hermes-sender`, aprilo e segui la procedura guidata. L'installer include Node.js, crea un collegamento nel menu Start e, se selezionato, sul desktop. L'avvio automatico con Windows è facoltativo. Un'icona nell'area di notifica mantiene attivo il servizio anche quando chiudi Chrome. Se Chrome non è installato, viene aperto il browser predefinito.
 
-## Requisiti
+Al primo avvio, la configurazione guida la scelta tra Claude Code e Codex, la connessione Jira e le caselle IONOS. L'installer funziona anche senza il programma precedente. La migrazione da Lead Outreach è una casella facoltativa, inizialmente deselezionata. Importa una copia dei dati in `%APPDATA%\hermes-sender`, lasciando gli originali intatti. Dopo l'importazione occorre riconfigurare le credenziali e prendere esplicitamente l'incarico degli spazi prima di inviare.
 
-- **Node.js 22 o successivo** (`node -v`).
-- **Claude Code** (consigliato) oppure **Codex**, già installato e autenticato sul PC: l'app lo richiama come riga di comando. I testi delle email passano dai server di Anthropic o OpenAI.
-- Un account Jira Cloud con un **token API** (si crea da id.atlassian.com, sezione Sicurezza) e almeno una casella IONOS.
-- Per la deliverability leggi `docs/setup-ionos.md`; per gli aspetti legali `docs/legal-note.md`.
+Gli aggiornamenti stabili vengono controllati all'avvio e ogni sei ore. Il launcher verifica SHA-256, crea un backup coerente del database SQLite e torna alla versione precedente se quella nuova non parte. Il controllo manuale e l'interruttore degli aggiornamenti sono in Impostazioni.
 
-## Installazione consigliata (con aggiornamenti automatici)
+## Sviluppo
 
-Serve solo **Node.js 22 o successivo**: niente Git, niente compilazione. Da PowerShell:
+Serve Node.js 26 o successivo. Nel checkout `sprokko/hermes-sender` esegui `npm ci`, `npm run build` e `npm run dev:mock` per provare l'app con dati simulati. Il modo mock non invia email e non usa account commerciali. Esegui `npm test`, `npm run typecheck` e `npm run lint` prima di proporre modifiche. I test SMTP e IMAP usano GreenMail come indicato in `docker-compose.test.yml`.
 
-```
-irm https://raw.githubusercontent.com/Franz-89/lead-outreach/main/scripts/install.ps1 | iex
-```
-
-Lo script scarica l'ultima release da GitHub in `%LOCALAPPDATA%\LeadOutreach`, controlla il SHA-256 del pacchetto e crea il collegamento **Lead Outreach** sul desktop. Per far partire l'app anche all'avvio di Windows lancia lo script da una copia del repo con `-Autostart`. Rilanciarlo aggiorna all'ultima versione. Non tocca mai i tuoi dati in `%APPDATA%\lead-outreach`.
-
-Finché lo script non è sul ramo `main`, l'indirizzo sopra non funziona: da una copia del repo esegui `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` (aggiungi `-Autostart` se vuoi).
-
-Avvia l'app dal collegamento e apri **http://localhost:4780**.
-
-### Come funzionano gli aggiornamenti automatici
-
-- Il collegamento avvia un piccolo programma (il launcher) che fa partire l'app e, all'avvio e **ogni 6 ore**, controlla se su GitHub c'è una release più nuova.
-- Se l'interruttore "Aggiornamenti automatici" in Configurazione è acceso, scarica il pacchetto, controlla il SHA-256 e passa alla nuova versione **aspettando che l'eventuale invio in corso sia finito**.
-- Se la nuova versione non si avvia, il launcher torna da solo alla precedente e non riprova quella versione finché non esce una release più nuova (rollback).
-- Prima di ogni cambio di versione il database viene copiato in `%APPDATA%\lead-outreach\backups`.
-- Da Configurazione puoi vedere la versione in uso, spegnere gli aggiornamenti automatici e premere "Controlla ora".
-
-### Passare da un'installazione con `git clone`
-
-I dati sono condivisi (stanno in `%APPDATA%\lead-outreach`): basta **fermare la vecchia app** (`Ctrl+C`), eseguire lo script qui sopra e avviare dal nuovo collegamento. Due copie non devono girare insieme sullo stesso PC. La vecchia cartella si può cancellare quando tutto funziona.
-
-### Pubblicare un aggiornamento (per chi mantiene il progetto)
-
-```
-npm version patch   # oppure minor
-git push --follow-tags
-```
-
-`npm version` aggiorna `package.json` e crea il tag `vX.Y.Z`; il push del tag fa partire il workflow `Release`, che esegue i test, compila un unico pacchetto Windows (valido per qualsiasi Node 22 o successivo) e pubblica la release su GitHub. Un tag con un trattino (per esempio `v0.0.0-test`) diventa una pre-release, che gli utenti non ricevono.
-
-## Installazione per sviluppatori (git clone)
-
-Serve anche **Git**. Da PowerShell, nella cartella dove vuoi il progetto:
-
-```
-git clone https://github.com/Franz-89/lead-outreach.git
-cd lead-outreach
-npm ci
-npm run build
-```
-
-`npm run build` compila l'interfaccia e il server in `dist/`. Serve anche per il ponte MCP (vedi sotto).
-
-Se `npm ci` fallisce con errori di `node-gyp` su `better-sqlite3` ("find VS", Visual Studio non trovato), il pacchetto contiene già i binari precompilati per Windows e non serve compilare nulla: usa `npm ci --ignore-scripts`.
-
-## Avvio
-
-```
-npm start
-```
-
-Poi apri **http://localhost:4780**. Per cambiare porta imposta la variabile `PORT`; per spostare i dati imposta `LEAD_OUTREACH_DATA_DIR` (vedi `.env.example`: l'app legge solo le variabili d'ambiente, non il file `.env`).
-
-L'app invia e legge la posta **solo mentre è aperta**: al riavvio riprende dalla coda e ricalcola gli orari. Per fermarla premi `Ctrl+C` nella finestra di PowerShell.
+La build dell'installer è definita in `.github/workflows/release.yml`. La distribuzione di nuove versioni richiede una verifica dei diritti di redistribuzione e un'approvazione esplicita prima di pubblicare release di produzione.
 
 ## Prova rapida con dati finti
 
@@ -143,7 +82,7 @@ Per provare tutto il giro vero (Jira, invio, risposta, bozza) **scrivendo solo a
 1. Avvia l'app con una cartella dati separata, così la prova non si mescola con l'uso vero:
 
    ```
-   $env:LEAD_OUTREACH_DATA_DIR = "$HOME\lead-outreach-prova"
+   $env:HERMES_SENDER_DATA_DIR = "$HOME\hermes-sender-prova"
    npm start
    ```
 
@@ -152,7 +91,7 @@ Per provare tutto il giro vero (Jira, invio, risposta, bozza) **scrivendo solo a
 3. Crea 10 lead finti che puntano ai tuoi indirizzi. In un'altra finestra di PowerShell, nella cartella del progetto, imposta la stessa cartella dati (lo script legge da lì le impostazioni dell'app) e fai prima una prova a secco (non scrive nulla):
 
    ```
-   $env:LEAD_OUTREACH_DATA_DIR = "$HOME\lead-outreach-prova"
+   $env:HERMES_SENDER_DATA_DIR = "$HOME\hermes-sender-prova"
    npx tsx scripts/seed-test-jira.ts --space TEST --to tuo.indirizzo@gmail.com,tuo.indirizzo@outlook.it
    ```
 
@@ -165,7 +104,7 @@ Per provare tutto il giro vero (Jira, invio, risposta, bozza) **scrivendo solo a
    - "Grazie, non siamo interessati" → conversazione conclusa, nessuna risposta;
    - "Mi può chiamare domani?" → segnalata come "richiede attenzione", nessuna risposta automatica;
    - il pulsante **Annulla iscrizione** di Gmail o Outlook, oppure una risposta "non scrivetemi più" → lead "disiscritto" ed escluso.
-9. Alla fine: ferma l'app (`Ctrl+C`), cancella le issue di prova in Jira e, se vuoi, la cartella `lead-outreach-prova`. Le credenziali restano in Gestione credenziali di Windows, alla voce `lead-outreach`: puoi toglierle da lì.
+9. Alla fine: ferma l'app (`Ctrl+C`), cancella le issue di prova in Jira e, se vuoi, la cartella `hermes-sender-prova`. Le credenziali restano in Gestione credenziali di Windows, alla voce `hermes-sender`: puoi toglierle da lì.
 
 ## Un solo PC invia per ogni spazio
 
@@ -189,19 +128,19 @@ La **modalità automatica** (Impostazioni dello spazio) è spenta di default. Se
 
 L'app espone un server MCP su `http://127.0.0.1:4780/mcp` (accessibile solo da questo PC, con token Bearer). Il token è generato dall'app, salvato nel portachiavi e mostrato nella scheda **Impostazioni** di uno spazio, sezione "Collegamento a un'IA desktop", dove si può anche rigenerare (poi vanno riconfigurati i client). Quella sezione offre i comandi pronti da copiare:
 
-- **Claude Code**: `claude mcp add --transport http lead-outreach http://127.0.0.1:4780/mcp --header "Authorization: Bearer <token>"`
-- **Codex**: blocco `[mcp_servers.lead-outreach]` in `~/.codex/config.toml` con `bearer_token_env_var = "LEAD_OUTREACH_MCP_TOKEN"`, e la variabile d'ambiente con il token.
-- **Claude Desktop** (accetta solo processi locali): usa il ponte stdio `lead-outreach-mcp`, cioè il file compilato `dist/server/mcp/bridge.js`. Esegui prima `npm run build`, poi in `claude_desktop_config.json`:
+- **Claude Code**: `claude mcp add --transport http hermes-sender http://127.0.0.1:4780/mcp --header "Authorization: Bearer <token>"`
+- **Codex**: blocco `[mcp_servers.hermes-sender]` in `~/.codex/config.toml` con `bearer_token_env_var = "HERMES_SENDER_MCP_TOKEN"`, e la variabile d'ambiente con il token.
+- **Claude Desktop** (accetta solo processi locali): usa il ponte stdio `hermes-sender-mcp`, cioè il file compilato `dist/server/mcp/bridge.js`. Esegui prima `npm run build`, poi in `claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
-    "lead-outreach": {
+    "hermes-sender": {
       "command": "node",
       "args": ["<cartella del progetto>/dist/server/mcp/bridge.js"],
       "env": {
-        "LEAD_OUTREACH_MCP_URL": "http://127.0.0.1:4780/mcp",
-        "LEAD_OUTREACH_MCP_TOKEN": "<token>"
+        "HERMES_SENDER_MCP_URL": "http://127.0.0.1:4780/mcp",
+        "HERMES_SENDER_MCP_TOKEN": "<token>"
       }
     }
   }
@@ -218,7 +157,7 @@ Per n8n, Make o script propri: nella scheda Impostazioni di uno spazio, sezione 
 
 - **Sandbox di Codex.** La sandbox in sola lettura di Codex può comunque leggere file indicati con percorso assoluto. Per questo il provider consigliato e predefinito è **Claude Code**, richiamato senza strumenti. L'analisi delle email con l'IA produce solo bozze, e l'invio automatico è spento di default.
 - **Approvazione da IA esterna.** Se attivi `allowExternalApproval` ("Consenti approvazione da IA esterna", spenta di default), un'IA desktop collegata via MCP può approvare bozze, quindi far partire email. Il testo delle email è non fidato: resta un rischio residuo di prompt injection. Ti consigliamo di lasciarla spenta. Anche attiva, le conversazioni "richiede attenzione" e le bozze fermate da un controllo di sicurezza (per esempio una richiesta di chiamata) non si approvano via MCP, e limiti e fasce orarie restano.
-- **Node e ponte MCP.** Serve Node >= 22. Il ponte stdio è `dist/server/mcp/bridge.js` (bin `lead-outreach-mcp`): prima `npm run build`.
+- **Node e ponte MCP.** Serve Node >= 26. Il ponte stdio è `dist/server/mcp/bridge.js` (bin `hermes-sender-mcp`): prima `npm run build`.
 - **Risposte.** Le risposte a un lead che ci ha scritto possono partire lo stesso giorno del primo contatto; rispettano comunque fasce orarie, tetti giornaliero e orario e la pausa tra invii. I primi contatti a freddo e i follow-up non colpiscono mai lo stesso indirizzo due volte nello stesso giorno.
 - **Webhook.** Spenti di default, firmati HMAC, ritentati dopo 1, 10 e 60 secondi (4 richieste in tutto).
 - **Spazi.** Un solo PC per spazio invia e legge la posta (incarico a tempo, vedi sopra).
@@ -226,12 +165,12 @@ Per n8n, Make o script propri: nella scheda Impostazioni di uno spazio, sezione 
 - **Limiti per spazio, non per casella.** Limite giornaliero, tetto rigido, fasce orarie e riscaldamento si configurano per spazio. Gli invii del giorno e dell'ora e la pausa tra due invii si contano sulla casella, ma ogni spazio li confronta con i propri limiti: se due spazi sulla stessa casella hanno limiti diversi, in pratica vale il più alto. Dai a questi spazi gli stessi limiti.
 - **Disiscrizioni.** Chi chiede di non essere più contattato finisce nella lista di esclusione dello spazio e il lead passa allo stato "disiscritto". Non viene aggiunta un'etichetta Jira.
 - **Controllo continuo del rischio spam.** Del controllo continuo previsto (spec §14) c'è solo il tasso di rimbalzo sugli ultimi 7 giorni: avviso al 2%, pausa della casella al 3% (anche con meno di 20 invii, se i rimbalzi sono almeno 3). Il conteggio di lamentele e disiscrizioni e il confronto con il piano di riscaldamento non sono implementati.
-- **Sicurezza locale.** Il server ascolta solo su `127.0.0.1` e rifiuta richieste con `Host` o `Origin` non locali. L'eccezione `LEAD_OUTREACH_DEV=1` (impostata da `npm run dev`) serve solo allo sviluppo: non usarla nell'uso normale.
+- **Sicurezza locale.** Il server ascolta solo su `127.0.0.1` e rifiuta richieste con `Host` o `Origin` non locali. L'eccezione `HERMES_SENDER_DEV=1` (impostata da `npm run dev`) serve solo allo sviluppo: non usarla nell'uso normale.
 - **SPF/DKIM di IONOS non confermati.** I valori attesi dal controllo di salute (include SPF e selettori DKIM) non sono stati confermati su un account IONOS reale: vedi `docs/setup-ionos.md`.
 - **Aspetti legali.** Il cold email B2B in Italia e nell'UE ha rischi legali: vedi `docs/legal-note.md`. Non è consulenza legale.
 
 ## Sviluppo
 
-- `npm run dev:mock`: avvia server e interfaccia (Vite) con dati Jira finti, senza posta, IA né portachiavi (imposta `MOCK=1` e `LEAD_OUTREACH_DEV=1`; rifiutato con `NODE_ENV=production`).
+- `npm run dev:mock`: avvia server e interfaccia (Vite) con dati Jira finti, senza posta, IA né portachiavi (imposta `MOCK=1` e `HERMES_SENDER_DEV=1`; rifiutato con `NODE_ENV=production`).
 - `npm run dev`: sviluppo con servizi reali.
 - `npm test`, `npm run test:integration` (usa `docker-compose.test.yml` con un server di posta di prova), `npm run typecheck`, `npm run lint`.

@@ -65,7 +65,7 @@ describe('local-only (Host and Origin check on the whole app)', () => {
     }
   });
 
-  it('with LEAD_OUTREACH_DEV the Vite origin (behind the proxy, Host :4780) is accepted, the Vite host never', async () => {
+  it('with HERMES_SENDER_DEV the Vite origin (behind the proxy, Host :4780) is accepted, the Vite host never', async () => {
     const h = await makeHarness({ app: { dev: true } });
     expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:4780', origin: 'http://127.0.0.1:5173' })).status).toBe(200);
     expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:4780', origin: 'http://localhost:5173' })).status).toBe(200);
@@ -74,16 +74,16 @@ describe('local-only (Host and Origin check on the whole app)', () => {
     expect((await h.inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5174' })).status).toBe(403);
   });
 
-  it('the dev flag is read from LEAD_OUTREACH_DEV=1 only', async () => {
-    const saved = process.env.LEAD_OUTREACH_DEV;
+  it('the dev flag is read from HERMES_SENDER_DEV=1 only', async () => {
+    const saved = process.env.HERMES_SENDER_DEV;
     try {
-      process.env.LEAD_OUTREACH_DEV = '1';
+      process.env.HERMES_SENDER_DEV = '1';
       expect((await (await makeHarness()).inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5173' })).status).toBe(200);
-      process.env.LEAD_OUTREACH_DEV = 'true';
+      process.env.HERMES_SENDER_DEV = 'true';
       expect((await (await makeHarness()).inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5173' })).status).toBe(403);
     } finally {
-      if (saved === undefined) delete process.env.LEAD_OUTREACH_DEV;
-      else process.env.LEAD_OUTREACH_DEV = saved;
+      if (saved === undefined) delete process.env.HERMES_SENDER_DEV;
+      else process.env.HERMES_SENDER_DEV = saved;
     }
   });
 

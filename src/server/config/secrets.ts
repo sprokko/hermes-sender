@@ -1,6 +1,6 @@
 import { Entry } from '@napi-rs/keyring';
 
-export const SERVICE_NAME = 'lead-outreach';
+export const SERVICE_NAME = 'hermes-sender';
 
 /** Keys: `jira-token`, `mailbox:{address}`. */
 export interface SecretStore {

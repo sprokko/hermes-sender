@@ -160,10 +160,10 @@ export class Runtime implements SpaceControl {
     return this.opts.now?.() ?? DateTime.utc();
   }
   private error(err: unknown): void {
-    (this.opts.onError ?? ((e) => console.error('lead-outreach:', message(e))))(err);
+    (this.opts.onError ?? ((e) => console.error('hermes sender:', message(e))))(err);
   }
   private warn(text: string): void {
-    (this.opts.onWarn ?? ((t) => console.warn(`lead-outreach: ${t}`)))(text);
+    (this.opts.onWarn ?? ((t) => console.warn(`hermes sender: ${t}`)))(text);
   }
   private makeAi(provider: AiProvider): AiLike {
     return this.opts.makeAi ? this.opts.makeAi(provider) : new AiRunner(provider);
@@ -748,13 +748,20 @@ ${token}` : '';
   }
 
   private isHandedOver(spaceKey: string): boolean {
-    return (this.opts.settings.load().handedOverSpaces ?? []).includes(spaceKey);
+    const settings = this.opts.settings.load();
+    return (settings.handedOverSpaces ?? []).includes(spaceKey)
+      || (settings.migrationPending === true && !(settings.migrationApprovedSpaces ?? []).includes(spaceKey));
   }
 
   private setHandedOver(spaceKey: string, handedOver: boolean): void {
     const settings = this.opts.settings.load();
     const rest = (settings.handedOverSpaces ?? []).filter((k) => k !== spaceKey);
-    this.opts.settings.save({ ...settings, handedOverSpaces: handedOver ? [...rest, spaceKey] : rest });
+    const approved = (settings.migrationApprovedSpaces ?? []).filter((key) => key !== spaceKey);
+    this.opts.settings.save({
+      ...settings,
+      handedOverSpaces: handedOver ? [...rest, spaceKey] : rest,
+      migrationApprovedSpaces: settings.migrationPending && !handedOver ? [...approved, spaceKey] : approved,
+    });
   }
 
   /**

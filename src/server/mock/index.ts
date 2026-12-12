@@ -61,7 +61,7 @@ export interface MockApp {
 export async function createMockApp(): Promise<MockApp> {
   const dir = mkdtempSync(join(tmpdir(), 'lead-outreach-mock-'));
   // Anything that still asks for the data directory gets the temporary one, never the real one.
-  process.env.LEAD_OUTREACH_DATA_DIR = dir;
+  process.env.HERMES_SENDER_DATA_DIR = dir;
 
   const db = openDb(join(dir, 'mock.sqlite'));
   const jira = createMockJira();

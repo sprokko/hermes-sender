@@ -35,7 +35,7 @@ export function Setup({ step: initial = 1 }: Props) {
   return (
     <div className="page page-narrow">
       <header className="stack-sm" style={{ marginBottom: 'var(--s-5)' }}>
-        <h1>Configurazione</h1>
+        <h1><img src="/hermes-sender.webp" alt="" className="setup-logo" />Configurazione</h1>
         <p className="muted">Sei passi, uno alla volta. Ogni passo si salva da solo: puoi fermarti e riprendere quando vuoi.</p>
       </header>
       <ol className="steps" aria-label="Passi della configurazione">
@@ -403,7 +403,7 @@ function PlanOf({ spaceKey }: { spaceKey: string }) {
                 Questi campi esistono con un tipo incompatibile: rinominali o eliminali in Jira. {p.conflicts.map((c) => `«${c.name}» (tipo ${c.existingType})`).join('; ')}.
               </Notice>
             )}
-            <p className="small muted">Verrà creata anche l’issue «[Lead Outreach] Configurazione», che tiene configurazione, template e lista di esclusione.</p>
+            <p className="small muted">Verrà creata anche l’issue «[hermes sender] Configurazione», che tiene configurazione, template e lista di esclusione.</p>
             <details>
               <summary>Passi da fare a mano in Jira</summary>
               <ul>{p.manualSteps.map((s) => <li key={s}>{s}</li>)}</ul>

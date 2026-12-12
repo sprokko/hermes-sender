@@ -8,8 +8,8 @@
  * - `--space KEY` is always required: there is no default space.
  * - `--to a@x,b@y` is the ONLY source of recipient addresses (your own addresses); they are used round-robin.
  * - Without `--confirm` nothing is read from or written to Jira and no credential is touched: the plan is printed.
- * - Credentials come from the environment (LEAD_OUTREACH_JIRA_BASE_URL, LEAD_OUTREACH_JIRA_EMAIL,
- *   LEAD_OUTREACH_JIRA_TOKEN) or, when those are missing, from the app's own settings and OS keyring
+ * - Credentials come from the environment (HERMES_SENDER_JIRA_BASE_URL, HERMES_SENDER_JIRA_EMAIL,
+ *   HERMES_SENDER_JIRA_TOKEN) or, when those are missing, from the app's own settings and OS keyring
  *   (service `lead-outreach`). Nothing is hard-coded and the token is never printed.
  * - The space must already be prepared by the app (it needs the shared configuration with the field map).
  */
@@ -130,11 +130,11 @@ export async function seedLeads(client: JiraClient, args: SeedArgs, leads: reado
 
 async function credentials(env: NodeJS.ProcessEnv): Promise<{ baseUrl: string; email: string; token: string }> {
   const settings = loadSettings();
-  const baseUrl = env.LEAD_OUTREACH_JIRA_BASE_URL ?? settings.jira?.baseUrl;
-  const email = env.LEAD_OUTREACH_JIRA_EMAIL ?? settings.jira?.email;
-  const token = env.LEAD_OUTREACH_JIRA_TOKEN ?? (await new KeyringSecretStore().get('jira-token'));
+  const baseUrl = env.HERMES_SENDER_JIRA_BASE_URL ?? settings.jira?.baseUrl;
+  const email = env.HERMES_SENDER_JIRA_EMAIL ?? settings.jira?.email;
+  const token = env.HERMES_SENDER_JIRA_TOKEN ?? (await new KeyringSecretStore().get('jira-token'));
   if (!baseUrl || !email || !token) {
-    throw new Error('Jira credentials not found: set LEAD_OUTREACH_JIRA_BASE_URL, LEAD_OUTREACH_JIRA_EMAIL and LEAD_OUTREACH_JIRA_TOKEN, or configure Jira in the app');
+    throw new Error('Jira credentials not found: set HERMES_SENDER_JIRA_BASE_URL, HERMES_SENDER_JIRA_EMAIL and HERMES_SENDER_JIRA_TOKEN, or configure Jira in the app');
   }
   return { baseUrl, email, token };
 }

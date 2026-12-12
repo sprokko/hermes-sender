@@ -13,8 +13,8 @@ export const UpdateStatusSchema = z.object({
 });
 export type UpdateStatus = z.infer<typeof UpdateStatusSchema>;
 
-/** The status file named by `LEAD_OUTREACH_UPDATE_STATUS`; null when missing, unreadable or invalid. */
-export function readUpdateStatus(file: string | undefined = process.env.LEAD_OUTREACH_UPDATE_STATUS): UpdateStatus | null {
+/** The status file named by `HERMES_SENDER_UPDATE_STATUS`; null when missing, unreadable or invalid. */
+export function readUpdateStatus(file: string | undefined = process.env.HERMES_SENDER_UPDATE_STATUS): UpdateStatus | null {
   if (!file || !existsSync(file)) return null;
   try {
     const parsed = UpdateStatusSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));

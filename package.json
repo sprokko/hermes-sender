@@ -1,13 +1,13 @@
 {
-  "name": "lead-outreach",
-  "version": "0.2.0",
+  "name": "hermes-sender",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "bin": {
-    "lead-outreach-mcp": "dist/server/mcp/bridge.js"
+    "hermes-sender-mcp": "dist/server/mcp/bridge.js"
   },
   "scripts": {
     "dev:mock": "cross-env MOCK=1 LEAD_OUTREACH_DEV=1 concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",

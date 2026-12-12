@@ -21,15 +21,15 @@ async function freePort(): Promise<number> {
 }
 
 async function connect(url: string, token: string | undefined): Promise<Client> {
-  const env: Record<string, string> = { ...(process.env as Record<string, string>), LEAD_OUTREACH_MCP_URL: url };
-  delete env.LEAD_OUTREACH_MCP_TOKEN;
-  if (token) env.LEAD_OUTREACH_MCP_TOKEN = token;
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), HERMES_SENDER_MCP_URL: url };
+  delete env.HERMES_SENDER_MCP_TOKEN;
+  if (token) env.HERMES_SENDER_MCP_TOKEN = token;
   const client = new Client({ name: 'bridge-test', version: '0' });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--import', 'tsx', BRIDGE], env, stderr: 'pipe' }));
   return client;
 }
 
-describe('lead-outreach-mcp bridge (stdio to HTTP, src/server/mcp/bridge.ts)', () => {
+describe('hermes-sender-mcp bridge (stdio to HTTP, src/server/mcp/bridge.ts)', () => {
   it('forwards initialize, tools/list and tools/call to the running app', async () => {
     const port = await freePort();
     const live = await makeHarness({ app: { port } });

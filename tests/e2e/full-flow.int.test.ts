@@ -225,9 +225,9 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: 'error' });
     // A temporary data directory: the user's real one (settings, database, machine id) is never touched.
-    previousDataDir = process.env.LEAD_OUTREACH_DATA_DIR;
+    previousDataDir = process.env.HERMES_SENDER_DATA_DIR;
     dir = mkdtempSync(join(tmpdir(), 'lead-outreach-e2e-'));
-    process.env.LEAD_OUTREACH_DATA_DIR = dir;
+    process.env.HERMES_SENDER_DATA_DIR = dir;
     clock = DAY1;
 
     // Jira (msw): a prepared space with autoMode ON, templates for every kind, and the leads.
@@ -293,8 +293,8 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     await app?.close();
     db?.$client.close();
     server.close();
-    if (previousDataDir === undefined) delete process.env.LEAD_OUTREACH_DATA_DIR;
-    else process.env.LEAD_OUTREACH_DATA_DIR = previousDataDir;
+    if (previousDataDir === undefined) delete process.env.HERMES_SENDER_DATA_DIR;
+    else process.env.HERMES_SENDER_DATA_DIR = previousDataDir;
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 

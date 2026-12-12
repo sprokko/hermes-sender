@@ -43,7 +43,7 @@ function Shell({ settings, mock }: { settings: LocalSettingsView; mock: boolean 
         <div className="mock-ribbon" role="note">MODALITÀ MOCK: dati finti. Nessuna email parte, nessun Jira reale, archivio temporaneo.</div>
       )}
       <header className="appbar">
-        <Link to="/" className="brand"><span className="brand-mark" aria-hidden="true">LO</span>Lead Outreach</Link>
+        <Link to="/" className="brand"><img src="/hermes-sender.webp" alt="" className="brand-logo" />hermes sender</Link>
         <nav className="space-tabs" aria-label="Spazi">
           {ctx.spaces.filter((s) => s.configured).map((s) => (
             <Link key={s.key} to={path(['spazi', s.key, 'conversazioni'])} className="space-tab" aria-current={head === 'spazi' && key === s.key ? 'page' : undefined}>
@@ -56,6 +56,10 @@ function Shell({ settings, mock }: { settings: LocalSettingsView; mock: boolean 
           <Link to="/configurazione" className="plain">Configurazione</Link>
         </div>
       </header>
+      <aside className="app-sidebar" aria-label="Navigazione">
+        <Link to="/" aria-label="hermes sender"><img src="/hermes-sender.webp" alt="" /></Link>
+        <Link to="/configurazione">Configurazione</Link>
+      </aside>
       <main id="main" tabIndex={-1}>
         {head === 'configurazione' ? (
           <Setup step={Number(route.query.get('passo')) || 1} />

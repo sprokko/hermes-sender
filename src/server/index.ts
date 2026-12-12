@@ -35,7 +35,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 await app.listen({ host, port });
-console.log(`Lead Outreach listening on http://${host}:${port}${mock ? ' (MOCK)' : ''}`);
+console.log(`hermes sender listening on http://${host}:${port}${mock ? ' (MOCK)' : ''}`);
 
 let closing = false;
 const shutdown = async (): Promise<void> => {

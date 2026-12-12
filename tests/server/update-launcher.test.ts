@@ -13,8 +13,8 @@ let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'lo-upd-')); });
 afterEach(() => {
   process.send = original;
-  delete process.env.LEAD_OUTREACH_LAUNCHER;
-  delete process.env.LEAD_OUTREACH_UPDATE_STATUS;
+  delete process.env.HERMES_SENDER_LAUNCHER;
+  delete process.env.HERMES_SENDER_UPDATE_STATUS;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -69,8 +69,8 @@ describe('version routes', () => {
   it('GET /version with the launcher reads the status file', async () => {
     const file = join(dir, 's.json');
     writeFileSync(file, JSON.stringify(status));
-    process.env.LEAD_OUTREACH_LAUNCHER = '1';
-    process.env.LEAD_OUTREACH_UPDATE_STATUS = file;
+    process.env.HERMES_SENDER_LAUNCHER = '1';
+    process.env.HERMES_SENDER_UPDATE_STATUS = file;
     process.send = vi.fn(() => true) as unknown as typeof process.send;
     const h = await makeHarness();
     const res = await h.inject('GET', '/api/version');
@@ -93,7 +93,7 @@ describe('version routes', () => {
     const no = await h.inject('POST', '/api/version/check', {});
     expect(no.status).toBe(409);
     expect(no.json.message).toMatch(/start\.cmd/);
-    process.env.LEAD_OUTREACH_LAUNCHER = '1';
+    process.env.HERMES_SENDER_LAUNCHER = '1';
     const send = vi.fn(() => true);
     process.send = send as unknown as typeof process.send;
     expect((await h.inject('POST', '/api/version/check', {})).json).toEqual({ ok: true });

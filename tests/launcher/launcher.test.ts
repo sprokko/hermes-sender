@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -32,7 +33,7 @@ const tempDirs: string[] = [];
 const activeLaunchers: LauncherController[] = [];
 const activeServers: Server[] = [];
 
-function makeTempDir(prefix = 'lead-outreach-launcher-test-'): string {
+function makeTempDir(prefix = 'hermes-sender-launcher-test-'): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
@@ -67,9 +68,10 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true,
+      product: 'hermes-sender',
       version: ${JSON.stringify(version)},
-      launcher: process.env.LEAD_OUTREACH_LAUNCHER ?? null,
-      statusFile: process.env.LEAD_OUTREACH_UPDATE_STATUS ?? null,
+      launcher: process.env.HERMES_SENDER_LAUNCHER ?? null,
+      statusFile: process.env.HERMES_SENDER_UPDATE_STATUS ?? null,
     }));
     return;
   }
@@ -277,17 +279,17 @@ describe('launcher pure helpers', () => {
       draft: false,
       prerelease: false,
       assets: [
-        { name: 'lead-outreach-v0.3.0-win-x64.zip', browser_download_url: 'http://x/pkg.zip' },
-        { name: 'lead-outreach-v0.3.0-win-x64.zip.sha256', browser_download_url: 'http://x/pkg.sha' },
-        { name: 'lead-outreach-v0.3.0-linux-x64.zip', browser_download_url: 'http://x/linux.zip' },
+        { name: 'hermes-sender-v0.3.0-win-x64.zip', browser_download_url: 'http://x/pkg.zip' },
+        { name: 'hermes-sender-v0.3.0-win-x64.zip.sha256', browser_download_url: 'http://x/pkg.sha' },
+        { name: 'hermes-sender-v0.3.0-linux-x64.zip', browser_download_url: 'http://x/linux.zip' },
       ],
     };
 
-    expect(expectedAssetName('v0.3.0')).toBe('lead-outreach-v0.3.0-win-x64.zip');
+    expect(expectedAssetName('v0.3.0')).toBe('hermes-sender-v0.3.0-win-x64.zip');
     expect(selectReleaseAssets(release)).toEqual({
       version: '0.3.0',
-      zipAsset: { name: 'lead-outreach-v0.3.0-win-x64.zip', browser_download_url: 'http://x/pkg.zip' },
-      sha256Asset: { name: 'lead-outreach-v0.3.0-win-x64.zip.sha256', browser_download_url: 'http://x/pkg.sha' },
+      zipAsset: { name: 'hermes-sender-v0.3.0-win-x64.zip', browser_download_url: 'http://x/pkg.zip' },
+      sha256Asset: { name: 'hermes-sender-v0.3.0-win-x64.zip.sha256', browser_download_url: 'http://x/pkg.sha' },
     });
 
     expect(selectReleaseAssets({ ...release, assets: [] })).toEqual({ version: '0.3.0', zipAsset: null, sha256Asset: null });
@@ -296,16 +298,16 @@ describe('launcher pure helpers', () => {
     expect(selectReleaseAssets({ ...release, tag_name: 'v0.3.0-rc.1' })).toBeNull();
   });
 
-  it('parses sha256 files, dataDir rules, settings defaults, crash window, and db backups', () => {
+  it('parses sha256 files, dataDir rules, settings defaults, crash window, and db backups', async () => {
     const hash = 'a'.repeat(64);
-    expect(parseSha256Text(`${hash}  lead-outreach-v0.2.0-win-x64.zip\n`)).toBe(hash);
+    expect(parseSha256Text(`${hash}  hermes-sender-v0.2.0-win-x64.zip\n`)).toBe(hash);
     expect(parseSha256Text(hash.toUpperCase())).toBe(hash);
     expect(parseSha256Text('not-a-hash')).toBeNull();
 
     const customDataDir = makeTempDir('data-dir-');
-    expect(getDataDir({ LEAD_OUTREACH_DATA_DIR: customDataDir }, 'win32')).toBe(customDataDir);
+    expect(getDataDir({ HERMES_SENDER_DATA_DIR: customDataDir }, 'win32')).toBe(customDataDir);
     expect(getDataDir({ APPDATA: 'C:\\Users\\Test\\AppData\\Roaming' }, 'win32')).toBe(
-      join('C:\\Users\\Test\\AppData\\Roaming', 'lead-outreach'),
+      join('C:\\Users\\Test\\AppData\\Roaming', 'hermes-sender'),
     );
 
     expect(readAutoUpdateSetting(customDataDir)).toBe(true);
@@ -327,11 +329,16 @@ describe('launcher pure helpers', () => {
     expect(rExpired.timestamps).toHaveLength(1);
 
     // Database backup
-    expect(backupDatabase(customDataDir, '0.2.0')).toBeNull();
-    writeFileSync(join(customDataDir, 'lead-outreach.sqlite'), 'sqlite-content');
-    const backup = backupDatabase(customDataDir, '0.2.0', new Date('2026-12-09T10:20:30.000Z'));
+    expect(await backupDatabase(customDataDir, '0.2.0')).toBeNull();
+    const db = new DatabaseSync(join(customDataDir, 'hermes-sender.sqlite'));
+    db.exec('CREATE TABLE sample(value TEXT)');
+    db.prepare('INSERT INTO sample VALUES (?)').run('sqlite-content');
+    const backup = await backupDatabase(customDataDir, '0.2.0', new Date('2026-12-09T10:20:30.000Z'));
     expect(backup).toBe(join(customDataDir, 'backups', 'pre-0.2.0-2026-12-09T10-20-30-000Z.sqlite'));
-    expect(readFileSync(backup!, 'utf8')).toBe('sqlite-content');
+    const restored = new DatabaseSync(backup!, { readOnly: true });
+    expect(restored.prepare('SELECT value FROM sample').get()?.value).toBe('sqlite-content');
+    restored.close();
+    db.close();
   });
 });
 
@@ -348,7 +355,10 @@ describe('launcher end-to-end flows', () => {
     writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.1.0', previous: '0.0.9', rejected: [] }));
     writeFileSync(join(rootDir, 'launcher.mjs'), '// old launcher\n');
     writeFileSync(join(rootDir, 'start.cmd'), '@echo off\r\n');
-    writeFileSync(join(dataDir, 'lead-outreach.sqlite'), 'fake-db-bytes');
+    const db = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'));
+    db.exec('CREATE TABLE sample(value TEXT)');
+    db.prepare('INSERT INTO sample VALUES (?)').run('fake-db-bytes');
+    db.close();
 
     const pkg = buildPackageZip(zipOutDir, '0.2.0', {
       launcherContent: '// new launcher v0.2.0\n',
@@ -371,7 +381,7 @@ describe('launcher end-to-end flows', () => {
       rootDir,
       dataDir,
       port,
-      env: { ...process.env, PORT: String(port), LEAD_OUTREACH_HOME: rootDir, LEAD_OUTREACH_DATA_DIR: dataDir },
+      env: { ...process.env, PORT: String(port), HERMES_SENDER_HOME: rootDir, HERMES_SENDER_DATA_DIR: dataDir },
       releasesUrl: api.url,
       checkOnStart: false,
       checkIntervalMs: 0,
@@ -402,7 +412,7 @@ describe('launcher end-to-end flows', () => {
 
     // Verify GitHub API headers
     const releaseReq = api.requests.find((r) => r.url === '/releases/latest');
-    expect(releaseReq?.userAgent).toBe('lead-outreach-launcher');
+    expect(releaseReq?.userAgent).toBe('hermes-sender-launcher');
     expect(releaseReq?.accept).toBe('application/vnd.github+json');
 
     // Verify new version is serving
@@ -432,7 +442,9 @@ describe('launcher end-to-end flows', () => {
     const backups = readdirSync(join(dataDir, 'backups'));
     expect(backups).toHaveLength(1);
     expect(backups[0]).toMatch(/^pre-0\.2\.0-.*\.sqlite$/);
-    expect(readFileSync(join(dataDir, 'backups', backups[0]), 'utf8')).toBe('fake-db-bytes');
+    const restored = new DatabaseSync(join(dataDir, 'backups', backups[0]), { readOnly: true });
+    expect(restored.prepare('SELECT value FROM sample').get()?.value).toBe('fake-db-bytes');
+    restored.close();
   });
 
   it('rejects a package with mismatched SHA-256, deletes download, and keeps current version running', async () => {
@@ -644,7 +656,7 @@ describe('launcher end-to-end flows', () => {
     api.setRelease({
       tag_name: 'v0.2.0',
       assets: [
-        { name: 'lead-outreach-v0.2.0-linux-x64.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
+        { name: 'hermes-sender-v0.2.0-linux-x64.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
       ],
     });
 
@@ -652,7 +664,7 @@ describe('launcher end-to-end flows', () => {
       rootDir,
       dataDir,
       port,
-      nodeVersion: '22.14.0',
+      nodeVersion: '26.15.0',
       env: { ...process.env, PORT: String(port) },
       releasesUrl: api.url,
       checkOnStart: false,
@@ -676,7 +688,7 @@ describe('launcher end-to-end flows', () => {
     expect(readCurrentState(rootDir).current).toBe('0.1.0');
   });
 
-  it('refuses to update when the running Node is older than 22', async () => {
+  it('refuses to update when the running Node is older than 26', async () => {
     const rootDir = makeTempDir('home-oldnode-');
     const dataDir = makeTempDir('data-oldnode-');
     const port = await getFreePort();
@@ -688,7 +700,7 @@ describe('launcher end-to-end flows', () => {
     api.setRelease({
       tag_name: 'v0.2.0',
       assets: [
-        { name: 'lead-outreach-v0.2.0-win-x64.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
+        { name: 'hermes-sender-v0.2.0-win-x64.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
       ],
     });
 
@@ -716,7 +728,7 @@ describe('launcher end-to-end flows', () => {
 
     const status = readUpdateStatus(rootDir);
     expect(status?.state).toBe('error');
-    expect(status?.error).toBe('Node 20.11.0 non è supportato: serve Node 22 o successivo');
+    expect(status?.error).toBe('Node 20.11.0 non è supportato: serve Node 26 o successivo');
     expect(readCurrentState(rootDir).current).toBe('0.1.0');
   });
 
@@ -838,9 +850,10 @@ describe('launcher end-to-end flows', () => {
       env: {
         ...process.env,
         PORT: String(port),
-        LEAD_OUTREACH_HOME: rootDir,
-        LEAD_OUTREACH_DATA_DIR: dataDir,
-        LEAD_OUTREACH_RELEASES_URL: api.url,
+        HERMES_SENDER_HOME: rootDir,
+        HERMES_SENDER_DATA_DIR: dataDir,
+        HERMES_SENDER_RELEASES_URL: api.url,
+        NODE_ENV: 'test',
       },
       stdio: 'ignore',
     });

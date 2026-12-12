@@ -47,7 +47,7 @@ export async function logActivity(client: JiraClient, issueKey: string, entry: A
     subject: entry.subject,
     ...(entry.note !== undefined ? { note: entry.note } : {}),
   };
-  const heading = entry.heading ?? (entry.direction === 'out' ? '[Lead Outreach] Inviata' : '[Lead Outreach] Ricevuta');
+  const heading = entry.heading ?? (entry.direction === 'out' ? '[hermes sender] Inviata' : '[hermes sender] Ricevuta');
   const body = adfDoc([
     adfHeading(heading),
     adfParagraph(`Oggetto: ${entry.subject}`),
@@ -67,7 +67,7 @@ export async function readActivity(client: JiraClient, issueKey: string): Promis
   return entries.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
-const HEADER_PREFIXES = ['[Lead Outreach]', 'Oggetto:', ACTIVITY_MARKER];
+const HEADER_PREFIXES = ['[hermes sender]', '[Lead Outreach]', 'Oggetto:', ACTIVITY_MARKER];
 
 /** Like `readActivity`, with the plain text of each comment (heading, subject line and marker panel removed). */
 export async function readActivityWithText(

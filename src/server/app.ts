@@ -12,7 +12,7 @@ export type AppDeps = ApiDeps;
 export interface AppOptions {
   /** The port the app listens on; the Host and Origin checks and the MCP endpoint URL use it. Default 4780. */
   port?: number;
-  /** Default: `LEAD_OUTREACH_DEV === '1'` (set by `npm run dev`). Accepts the Vite dev server's Origin too; never the default. */
+  /** Default: `HERMES_SENDER_DEV === '1'` (set by `npm run dev`). Accepts the Vite dev server's Origin too; never the default. */
   dev?: boolean;
 }
 
@@ -31,7 +31,7 @@ export async function buildApp(deps: AppDeps, options: AppOptions = {}): Promise
   // First hook of the app, so it covers every route registered later: the API, /mcp and the static UI.
   registerLocalOnly(app, { port, dev });
 
-  app.get('/api/health', async () => ({ ok: true, version: pkg.version, mock: deps.mock === true }));
+  app.get('/api/health', async () => ({ ok: true, product: 'hermes-sender', version: pkg.version, mock: deps.mock === true }));
   await registerApi(app, deps);
 
   const tokens = new McpTokenStore(deps.secrets);

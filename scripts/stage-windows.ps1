@@ -1,0 +1,20 @@
+$ErrorActionPreference = 'Stop'
+
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content (Join-Path $projectRoot 'package.json') -Raw | ConvertFrom-Json).version
+$stage = Join-Path $projectRoot 'release/stage'
+$versionDir = Join-Path $stage "versions/$version"
+
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item $versionDir -ItemType Directory -Force | Out-Null
+New-Item (Join-Path $stage 'runtime') -ItemType Directory -Force | Out-Null
+New-Item (Join-Path $stage 'assets') -ItemType Directory -Force | Out-Null
+
+foreach ($name in @('dist', 'node_modules', 'drizzle', 'package.json', 'launcher')) {
+    Copy-Item (Join-Path $projectRoot $name) (Join-Path $versionDir $name) -Recurse -Force
+}
+Copy-Item (Join-Path $projectRoot 'launcher/launcher.mjs') (Join-Path $stage 'launcher.mjs')
+Copy-Item (Join-Path $projectRoot 'assets/hermes-sender.ico') (Join-Path $stage 'assets/hermes-sender.ico')
+Copy-Item (Join-Path $projectRoot 'windows/tray/publish/hermes-sender.exe') (Join-Path $stage 'hermes-sender.exe')
+Copy-Item (node -p 'process.execPath') (Join-Path $stage 'runtime/node.exe')
+Write-Host "Staged hermes sender $version at $stage"

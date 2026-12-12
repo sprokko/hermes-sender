@@ -61,8 +61,8 @@ describe('logActivity / readActivity', () => {
     await logActivity(client, i.key, { direction: 'out', at: '2026-12-08T10:00:00.000Z', subject: 'S', body: 'B', messageId: '<a@x>' });
     await logActivity(client, i.key, { direction: 'in', at: '2026-12-09T10:00:00.000Z', subject: 'S', body: 'B', messageId: '<b@x>' });
     const [out, inn] = i.comments.map((c) => c.body as { content: { type: string; attrs?: unknown }[] });
-    expect(adfToText(out)).toContain('[Lead Outreach] Inviata');
-    expect(adfToText(inn)).toContain('[Lead Outreach] Ricevuta');
+    expect(adfToText(out)).toContain('[hermes sender] Inviata');
+    expect(adfToText(inn)).toContain('[hermes sender] Ricevuta');
     expect(adfToText(out)).toContain('S');
     expect(out!.content.find((n) => n.type === 'panel')!.attrs).toEqual({ panelType: 'info' });
   });

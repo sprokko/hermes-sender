@@ -16,19 +16,20 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import process from 'node:process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { clearInterval, clearTimeout, setInterval, setTimeout } from 'node:timers';
 import { fileURLToPath } from 'node:url';
+import { backup as sqliteBackup, DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 
 const execFile = promisify(execFileCb);
 
 export const DEFAULT_PORT = 4780;
-export const DEFAULT_RELEASES_URL = 'https://api.github.com/repos/Franz-89/lead-outreach/releases/latest';
-export const USER_AGENT = 'lead-outreach-launcher';
+export const DEFAULT_RELEASES_URL = 'https://api.github.com/repos/sprokko/hermes-sender/releases/latest';
+export const USER_AGENT = 'hermes-sender-launcher';
 export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const SHUTDOWN_TIMEOUT_MS = 120_000;
 export const HEALTH_INTERVAL_MS = 2_000;
@@ -36,10 +37,10 @@ export const HEALTH_TIMEOUT_MS = 90_000;
 export const CRASH_WINDOW_MS = 10 * 60 * 1000;
 export const MAX_CRASHES_IN_WINDOW = 3;
 export const RESTART_DELAY_MS = 1_000;
-export const DB_FILENAME = 'lead-outreach.sqlite';
+export const DB_FILENAME = 'hermes-sender.sqlite';
 
-const MIN_NODE_MAJOR = 22;
-const APP_DATA_NAME = 'lead-outreach';
+const MIN_NODE_MAJOR = 26;
+const APP_DATA_NAME = 'hermes-sender';
 const TRANSIENT_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RENAME_RETRIES = 3;
 const RENAME_WAIT_MS = 50;
@@ -50,15 +51,15 @@ const sleepSync = (ms) => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Returns the launcher root directory (overridable with LEAD_OUTREACH_HOME). */
+/** Returns the launcher root directory (overridable with HERMES_SENDER_HOME). */
 export function getRootDir(env = process.env) {
-  if (env.LEAD_OUTREACH_HOME) return resolve(env.LEAD_OUTREACH_HOME);
+  if (env.HERMES_SENDER_HOME) return resolve(env.HERMES_SENDER_HOME);
   return dirname(fileURLToPath(import.meta.url));
 }
 
 /** Per-user data directory, matching src/server/config/paths.ts. */
 export function getDataDir(env = process.env, platform = process.platform) {
-  if (env.LEAD_OUTREACH_DATA_DIR) return resolve(env.LEAD_OUTREACH_DATA_DIR);
+  if (env.HERMES_SENDER_DATA_DIR) return resolve(env.HERMES_SENDER_DATA_DIR);
   if (platform === 'win32') {
     return join(env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), APP_DATA_NAME);
   }
@@ -159,7 +160,7 @@ export function isNewerVersion(candidate, current) {
 
 /** Expected release zip asset name for the given version (one package for every supported Node version). */
 export function expectedAssetName(version) {
-  return `lead-outreach-v${normalizeVersion(version)}-win-x64.zip`;
+  return `hermes-sender-v${normalizeVersion(version)}-win-x64.zip`;
 }
 
 /**
@@ -183,9 +184,9 @@ export function selectReleaseAssets(release) {
   return { version, zipAsset, sha256Asset };
 }
 
-/** Fetches the latest release JSON from GitHub (or LEAD_OUTREACH_RELEASES_URL). */
+/** Fetches the latest release JSON from GitHub (or HERMES_SENDER_RELEASES_URL). */
 export async function fetchLatestRelease({
-  releasesUrl = process.env.LEAD_OUTREACH_RELEASES_URL || DEFAULT_RELEASES_URL,
+  releasesUrl = DEFAULT_RELEASES_URL,
   fetchImpl = fetch,
   timeoutMs = 30_000,
 } = {}) {
@@ -311,14 +312,19 @@ export async function extractZipToVersion(rootDir, zipPath, version, { tarComman
 }
 
 /** Copies <dataDir>/lead-outreach.sqlite to <dataDir>/backups/pre-<version>-<timestamp>.sqlite if present. */
-export function backupDatabase(dataDirPath, version, now = new Date()) {
+export async function backupDatabase(dataDirPath, version, now = new Date()) {
   const dbPath = join(dataDirPath, DB_FILENAME);
   if (!existsSync(dbPath)) return null;
   const backupsDir = join(dataDirPath, 'backups');
   mkdirSync(backupsDir, { recursive: true });
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   const backupPath = join(backupsDir, `pre-${normalizeVersion(version)}-${stamp}.sqlite`);
-  copyFileSync(dbPath, backupPath);
+  const database = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    await sqliteBackup(database, backupPath);
+  } finally {
+    database.close();
+  }
   return backupPath;
 }
 
@@ -371,8 +377,8 @@ export function spawnServer(rootDir, version, { env = process.env, silent = fals
     env: {
       ...env,
       NODE_ENV: 'production',
-      LEAD_OUTREACH_LAUNCHER: '1',
-      LEAD_OUTREACH_UPDATE_STATUS: join(rootDir, 'update-status.json'),
+      HERMES_SENDER_LAUNCHER: '1',
+      HERMES_SENDER_UPDATE_STATUS: join(rootDir, 'update-status.json'),
     },
   });
 }
@@ -455,7 +461,7 @@ export async function waitForHealth({
       const res = await fetchImpl(url, {
         signal: AbortSignal.timeout(Math.min(5_000, remaining)),
       });
-      if (res.status === 200) return true;
+      if (res.status === 200 && (await res.json()).product === 'hermes-sender') return true;
     } catch {
       // Server not ready yet; retry after interval.
     }
@@ -481,7 +487,7 @@ export function createLauncher(options = {}) {
   const dataDir = options.dataDir ?? getDataDir(env);
   const port = options.port ?? getPort(env);
   const nodeVersion = options.nodeVersion ?? process.versions.node;
-  const releasesUrl = options.releasesUrl ?? (env.LEAD_OUTREACH_RELEASES_URL || DEFAULT_RELEASES_URL);
+  const releasesUrl = options.releasesUrl ?? (env.NODE_ENV === 'test' ? env.HERMES_SENDER_RELEASES_URL : undefined) ?? DEFAULT_RELEASES_URL;
   const checkIntervalMs = options.checkIntervalMs ?? CHECK_INTERVAL_MS;
   const shutdownTimeoutMs = options.shutdownTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
   const healthIntervalMs = options.healthIntervalMs ?? HEALTH_INTERVAL_MS;
@@ -540,6 +546,8 @@ export function createLauncher(options = {}) {
     child.on('message', (msg) => {
       if (msg && typeof msg === 'object' && msg.type === 'check-updates') {
         void runCheck();
+      } else if (msg && typeof msg === 'object' && msg.type === 'quit') {
+        void stop().then(() => process.exit(0));
       }
     });
 
@@ -724,6 +732,7 @@ export function createLauncher(options = {}) {
       }
 
       const oldVersion = state.current;
+      let backupPath = null;
       switching = true;
       try {
         await shutdownChild(activeChild, shutdownTimeoutMs);
@@ -731,10 +740,10 @@ export function createLauncher(options = {}) {
         if (shuttingDown) return { outcome: 'skipped', reason: 'stopped' };
 
         try {
-          const backupPath = backupDatabase(dataDir, releaseVersion);
+          backupPath = await backupDatabase(dataDir, releaseVersion);
           if (backupPath) log(`Backup database salvato in ${backupPath}.`);
         } catch (err) {
-          logError(`Avviso: backup database non riuscito: ${err instanceof Error ? err.message : String(err)}`);
+          throw new Error(`backup database non riuscito: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
         }
 
         const newChild = spawnServer(rootDir, releaseVersion, { env, silent: silentChild });
@@ -796,6 +805,12 @@ export function createLauncher(options = {}) {
         await killChild(newChild);
         activeChild = null;
         rmSync(join(rootDir, 'versions', releaseVersion), { recursive: true, force: true });
+        if (backupPath) {
+          const databasePath = join(dataDir, DB_FILENAME);
+          rmSync(`${databasePath}-wal`, { force: true });
+          rmSync(`${databasePath}-shm`, { force: true });
+          copyFileSync(backupPath, databasePath);
+        }
 
         if (!state.rejected.includes(releaseVersion)) {
           state = {
@@ -916,12 +931,10 @@ export function createLauncher(options = {}) {
 /** Checks whether the current module is being executed directly via node. */
 export function isDirectExecution(metaUrl = import.meta.url, argv1 = process.argv[1], platform = process.platform) {
   if (!argv1) return false;
-  const selfPath = resolve(fileURLToPath(metaUrl));
-  const entryPath = resolve(argv1);
   if (platform === 'win32') {
-    return selfPath.toLowerCase() === entryPath.toLowerCase();
+    return win32.resolve(fileURLToPath(metaUrl, { windows: true })).toLowerCase() === win32.resolve(argv1).toLowerCase();
   }
-  return selfPath === entryPath;
+  return resolve(fileURLToPath(metaUrl)) === resolve(argv1);
 }
 
 /** CLI entry point when launcher.mjs is run directly. */
