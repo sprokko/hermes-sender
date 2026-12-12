@@ -39,7 +39,8 @@ La prova non accede al PC dell’utente. Il pacchetto automatico aggiorna il ser
 I comandi seguenti sono indicazioni per il passaggio successivo, da eseguire soltanto dopo l’approvazione definitiva e l’effettiva verifica dei diritti:
 
 ```sh
-git tag -a v1.4.0 ddac9e3cb6869d241fdebe761bc97b690b269302 -m "hermes sender 1.4.0"
+# Sostituire SHA_APPROVATO con il commit completo autorizzato, inclusa la documentazione finale.
+git tag -a v1.4.0 SHA_APPROVATO -m "hermes sender 1.4.0"
 git push origin refs/tags/v1.4.0
 gh workflow run release.yml --repo sprokko/hermes-sender --ref feature/jira-precompiled-emails -f tag=v1.4.0 -F publish=true -F rights_verified=true
 ```
