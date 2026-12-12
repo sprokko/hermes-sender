@@ -850,9 +850,28 @@ export function createLauncher(options = {}) {
         const msg = `aggiornamento a ${releaseVersion} non riuscito: ${err instanceof Error ? err.message : String(err)}`;
         logError(msg);
         if (!shuttingDown && !gaveUp) {
-          await killChild(activeChild);
-          activeChild = null;
-          launchCurrent();
+          try {
+            await killChild(activeChild);
+            activeChild = null;
+            if (backupPath) {
+              const databasePath = join(dataDir, DB_FILENAME);
+              rmSync(`${databasePath}-wal`, { force: true });
+              rmSync(`${databasePath}-shm`, { force: true });
+              copyFileSync(backupPath, databasePath);
+            }
+            state = {
+              ...state,
+              current: oldVersion,
+              rejected: state.rejected.includes(releaseVersion) ? state.rejected : [...state.rejected, releaseVersion],
+            };
+            writeCurrentState(rootDir, state);
+            launchCurrent();
+          } catch (recoveryError) {
+            const recoveryMessage = `ripristino non riuscito: ${recoveryError instanceof Error ? recoveryError.message : String(recoveryError)}`;
+            logError(recoveryMessage);
+            persistStatus({ state: 'error', checkedAt, latest: releaseVersion, error: `${msg}; ${recoveryMessage}`, autoUpdate: true });
+            return { outcome: 'recovery-error', error: recoveryError };
+          }
         }
         persistStatus({ state: 'error', checkedAt, latest: releaseVersion, error: msg, autoUpdate: true });
         return { outcome: 'switch-error', error: err };
