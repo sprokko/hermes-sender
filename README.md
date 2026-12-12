@@ -16,6 +16,9 @@ Gli aggiornamenti stabili vengono controllati all'avvio e ogni sei ore. Il launc
 
 La versione 1.4.0 aggiunge le email precompilate nei campi Jira, senza provider IA, e la mappatura ricercabile per progetto. Vedi [configurazione e aggiornamento senza reinstallazione](docs/jira-precompiled-emails.md). Le installazioni esistenti conservano la modalità IA finché non viene cambiata nelle impostazioni.
 
+La validazione Windows x64 e il passaggio dalla 0.3.0 sono completati: [risultati e artefatti](docs/validation-1.4.0.md), [changelog](CHANGELOG.md) e [procedura per la pubblicazione stabile](docs/release-1.4.0.md). La pubblicazione resta in attesa dell’approvazione definitiva.
+
+
 
 ## Sviluppo
 

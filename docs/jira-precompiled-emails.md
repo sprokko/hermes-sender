@@ -51,9 +51,11 @@ Il launcher scarica `hermes-sender-v1.4.0-win-x64.zip` e il relativo `.sha256`, 
 
 I test automatici usano dati sintetici, Jira simulato, provider IA finti e trasporti email finti. Coprono lettura ADF, entrambe le modalità, mappature per progetto, ricerca, tastiera, anteprima senza scritture, invii mancanti, thread, disiscrizioni, risposte e duplicati dopo ricostruzione della coda/riavvio del ciclo di invio. I test del launcher usano un database con lo schema reale dell’app e controllano identità, impostazioni e cronologia dopo aggiornamento e rollback; la versione difettosa cancella deliberatamente dati sintetici prima di fallire, per verificare il ripristino.
 
-Il controllo del pacchetto con `npm run package:release -- --dry-run` verifica che siano presenti le risorse attese e i nomi del pacchetto 1.4.0. Non produce un pacchetto Windows distribuibile su Linux. La build dell’installer e delle dipendenze native Windows va eseguita nel workflow Windows esistente, seguita da una prova su un’installazione Windows di test. Non è stata verificata direttamente l’installazione sul PC dell’utente né usato il suo portachiavi.
+Il controllo del pacchetto con `npm run package:release -- --dry-run` verifica nomi e risorse della 1.4.0. Il collaudo definitivo Windows x64 ha inoltre compilato e installato l’installer e aggiornato un’installazione sintetica dalla 0.3.0 con lo ZIP reale, tramite lo stesso endpoint di **Controlla ora**. Sono passati 733 test unitari e 15 di integrazione, senza esclusioni, oltre a typecheck, lint, build e verifiche dei dati conservati.
 
-Prima della distribuzione: review del branch, build Windows con pubblicazione disabilitata, prova di aggiornamento su Windows con dati sintetici e verifica dei diritti prevista dal workflow. Tag e pubblicazione della release di produzione richiedono l’approvazione dell’operatore. Non eseguire merge o pubblicazione automaticamente.
+Il confezionamento esclude i file di test di una dipendenza che causavano errori di estrazione con il `tar.exe` dell’updater originale. Il launcher della 0.3.0 rimane compatibile senza un aggiornamento preliminare.
+
+Consulta il [rapporto completo con pipeline e artefatti](validation-1.4.0.md) e la [procedura di pubblicazione stabile](release-1.4.0.md). Non è stata pubblicata una release di produzione e non è stato verificato direttamente il PC dell’utente. L’installer e la tray non sono firmati Authenticode. La shell tray già installata nella 0.3.0 resta compatibile; lo ZIP automatico aggiorna servizio e launcher, mentre la nuova shell con metadati 1.4.0 è nell’installer.
 
 ### Risultati nell’ambiente di sviluppo Linux
 
@@ -64,4 +66,4 @@ Prima della distribuzione: review del branch, build Windows con pubblicazione di
 - `npm run package:release -- --dry-run`: superato, con nome pacchetto e checksum per 1.4.0.
 - `git diff --check`: superato.
 
-Non sono stati eseguiti i test di integrazione che richiedono GreenMail o il portachiavi reale. Non sono state inviate email reali, letti dati commerciali o pubblicati pacchetti di produzione. La verifica del launcher usa pacchetti sintetici e non sostituisce la prova dell’installer Windows.
+La suite di integrazione completa è stata eseguita sul runner Windows con GreenMail locale e valori sintetici nel portachiavi di prova. Non sono state inviate email reali, letti dati commerciali o pubblicati pacchetti di produzione. I test del launcher usano anche pacchetti sintetici per gli errori forzati; la prova Windows aggiuntiva verifica l’installer e lo ZIP effettivamente compilati.

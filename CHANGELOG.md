@@ -20,5 +20,6 @@
 - Versione allineata per API/interfaccia, installer, metadati della tray e pacchetto di aggiornamento.
 - Pipeline Windows x64 con test unitari e di integrazione, controllo esplicito dello shim `.cmd`, verifica dell’installer e prova del pacchetto reale attraverso “Controlla ora”.
 - Checksum SHA-256, backup prima dell’aggiornamento e rollback verificati con dati sintetici.
+- Corretto il confezionamento Windows escludendo fixture di test di una dipendenza che il `tar.exe` dell’updater 0.3.0 non riusciva a estrarre. Nessun aggiornamento preliminare del launcher è necessario.
 
 La release non è ancora pubblicata. Il push del branch e la compilazione degli artefatti di collaudo non creano tag, non effettuano merge e non attivano l’aggiornamento delle installazioni di produzione.
