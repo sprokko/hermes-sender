@@ -92,7 +92,7 @@ describe('version routes', () => {
     const h = await makeHarness();
     const no = await h.inject('POST', '/api/version/check', {});
     expect(no.status).toBe(409);
-    expect(no.json.message).toMatch(/start\.cmd/);
+    expect(no.json.message).toMatch(/collegamento installato/);
     process.env.HERMES_SENDER_LAUNCHER = '1';
     const send = vi.fn(() => true);
     process.send = send as unknown as typeof process.send;
