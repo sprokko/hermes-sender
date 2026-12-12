@@ -31,7 +31,7 @@ export const versionRoutes =
 
     app.post('/version/check', async () => {
       if (!startedByLauncher() || !requestUpdateCheck()) {
-        throw new HttpError(409, 'no-launcher', 'L’app non è stata avviata dal programma di avvio: gli aggiornamenti si controllano solo avviandola con start.cmd.');
+        throw new HttpError(409, 'no-launcher', 'Avvia hermes sender dal collegamento installato per controllare gli aggiornamenti.');
       }
       return { ok: true };
     });
