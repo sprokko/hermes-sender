@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { JiraError } from '../jira/client.js';
 import { checkContactFilter } from '../jira/leads.js';
 import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
-import { emailStyleSchema, fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
+import { emailStyleSchema, fieldMapSchema, jiraContentSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams } from './errors.js';
 import { requireConfig } from './leads.js';
@@ -17,6 +17,8 @@ const configPatch = z.strictObject({
   mailbox: z.email().optional(),
   defaultLanguage: z.string().regex(/^[a-z]{2}$/).optional(),
   autoMode: z.boolean().optional(),
+  preparationMode: spaceConfigSchema.shape.preparationMode.optional(),
+  jiraContent: jiraContentSchema.optional(),
   allowExternalApproval: z.boolean().optional(),
   skipRoleAddresses: z.boolean().optional(),
   offer: z.string().optional(),
@@ -34,7 +36,7 @@ const configPatch = z.strictObject({
       followUpDays: z.unknown().optional(),
     })
     .optional(),
-  fieldMap: fieldMapSchema.partial().optional(),
+  fieldMap: z.partialRecord(fieldMapSchema.keyof(), z.string().min(1).nullable()).optional(),
 });
 
 const signaturePreviewBody = z.strictObject({ html: z.string().max(10000) });
@@ -115,7 +117,7 @@ export const spaceRoutes =
         ...(top.signatureHtml !== undefined ? { signatureHtml: sanitizeSignatureHtml(top.signatureHtml) } : {}),
         spaceKey: key,
         limits: { ...current.limits, ...defined(limits) },
-        fieldMap: { ...current.fieldMap, ...defined(fieldMap) },
+        fieldMap: Object.fromEntries(Object.entries({ ...current.fieldMap, ...defined(fieldMap) }).filter(([, value]) => value !== null)),
       });
       if (next.contactJql !== current.contactJql) {
         try {

@@ -9,6 +9,11 @@ import { readSpaceConfig } from '../jira/space-config.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams, spaceOfIssue } from './errors.js';
+import { z } from 'zod';
+import { TEMPLATE_KINDS } from '../../shared/schemas.js';
+import { JiraContentError, prepareJiraContent } from '../jira/content.js';
+import { renderEmailHtml } from '../mail/compose.js';
+import { resolveSignature } from '../mail/signature.js';
 
 export type LeadRow = typeof leadsCache.$inferSelect;
 
@@ -110,6 +115,27 @@ export async function readThread(client: JiraClient, issueKey: string): Promise<
 export const leadRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
+    app.get('/spaces/:key/leads/:issueKey/preview', async (req) => {
+      const { key, issueKey } = parse(z.object({ key: z.string(), issueKey: z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/) }), req.params);
+      parse(spaceKeyParams, { key });
+      if (spaceOfIssue(issueKey) !== key) throw new HttpError(400, 'validation', 'Il lead non appartiene al progetto');
+      const { kind } = parse(z.object({ kind: z.enum(TEMPLATE_KINDS).default('first') }), req.query);
+      const client = deps.jira();
+      const cfg = await requireConfig(client, key);
+      if (cfg.preparationMode !== 'jira') throw new HttpError(409, 'not-jira-mode', 'Seleziona la modalità testi precompilati in Jira');
+      const issue = await client.getIssue(issueKey, Object.values(cfg.fieldMap));
+      const lead = parseLead(key, issueKey, issue.fields, cfg);
+      if (!lead) throw new HttpError(409, 'invalid-lead', 'Email del lead non valida');
+      const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === cfg.mailbox.toLowerCase());
+      try {
+        const content = await prepareJiraContent(client, cfg, lead, kind, sender?.displayName ?? '');
+        const signature = resolveSignature(cfg, sender?.displayName ?? '');
+        return { ...content, html: renderEmailHtml(content.text, { ...(signature.html ? { signature: { text: signature.text, html: signature.html } } : {}), style: cfg.emailStyle }), to: lead.email };
+      } catch (err) {
+        if (err instanceof JiraContentError) throw new HttpError(409, 'jira-content-missing', err.message);
+        throw err;
+      }
+    });
     app.get('/spaces/:key/leads', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
       const seen = seenKeys(deps.db, key);

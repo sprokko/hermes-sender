@@ -924,3 +924,29 @@ describe('InboxLoop events', () => {
     expect(events.list).toEqual([]);
   });
 });
+
+
+describe('Jira content mode reply monitoring', () => {
+  it('stops follow-ups, records the reply once and moves to manual conversation with no AI', async () => {
+    const h = harness({ autoMode: true });
+    h.config.preparationMode = 'jira';
+    h.aiAnswer.current = new Error('AI is not installed');
+    h.db.insert(queue).values({ spaceKey: 'LO', issueKey: h.issue.key, kind: 'followup1', dueAt: NOW.toUTC().toISO()! }).run();
+    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Gracias, podemos hablar mañana.' }) }];
+    await h.loop.runOnce();
+    await h.loop.runOnce();
+    expect(status(h)).toBe('in conversazione');
+    expect(h.prompts).toHaveLength(0);
+    expect(h.db.select().from(queue).all().every((q) => q.state === 'cancelled')).toBe(true);
+    expect(h.db.select().from(inboundLog).all()).toHaveLength(1);
+    expect(await readDraft(client, h.issue.key)).toBeNull();
+  });
+  it('keeps unsubscribe handling active without an AI provider', async () => {
+    const h = harness();
+    h.config.preparationMode = 'jira';
+    h.imap.messages = [{ uid: 1, raw: reply({ subject: 'Disiscrizione', body: 'Please remove me.' }) }];
+    await h.loop.runOnce();
+    expect(status(h)).toBe('disiscritto');
+    expect(h.prompts).toHaveLength(0);
+  });
+});

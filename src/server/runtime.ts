@@ -235,8 +235,10 @@ export class Runtime implements SpaceControl {
   }
 
   private jobHandler(type: JobType): JobHandler {
-    return (params, ctx) => {
+    return async (params, ctx) => {
       const { client, store } = this.requireServices();
+      const key = (params as { spaceKey?: string }).spaceKey;
+      if (key && (await readSpaceConfig(client, key))?.preparationMode === 'jira') return 'done';
       return createTemplateGen({ ai: this.ai, store, client, now: () => this.now().toJSDate() }).handlers[type](params, ctx);
     };
   }

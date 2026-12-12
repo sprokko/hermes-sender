@@ -212,6 +212,7 @@ export async function ensureLanguage(deps: LanguageDeps, spaceKey: string, lang:
   const retry = deps.retryAfterMs ?? DEFAULT_RETRY_MS;
   const same = isTranslationOf(spaceKey, lang);
   const cfg = await readSpaceConfig(deps.client, spaceKey);
+  if (cfg?.preparationMode === 'jira') return;
   const defaultLang = cfg?.defaultLanguage;
 
   const emptied = new Set(await deps.store.emptiedByUser(spaceKey, lang));

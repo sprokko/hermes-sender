@@ -255,6 +255,29 @@ export class JiraClient {
     return this.json('GET', '/rest/api/3/field');
   }
 
+  /** Create metadata is project/issue-type scoped and does not require Jira administration. */
+  async projectFieldIds(projectKey: string): Promise<Set<string>> {
+    const base = `/rest/api/3/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes`;
+    const pages = async <T>(path: string): Promise<T[]> => {
+      const values: T[] = [];
+      for (let startAt = 0; ;) {
+        const page = await this.json<{ values?: T[]; issueTypes?: T[]; fields?: T[]; total?: number; isLast?: boolean }>('GET', `${path}?startAt=${startAt}&maxResults=100`);
+        const batch = page.values ?? page.issueTypes ?? page.fields ?? [];
+        values.push(...batch);
+        startAt += batch.length;
+        if (!batch.length || page.isLast === true || (page.total !== undefined && startAt >= page.total)) return values;
+        if (page.total === undefined && page.isLast === undefined) return values;
+      }
+    };
+    const types = await pages<{ id: string }>(base);
+    const ids = new Set<string>();
+    for (const type of types) {
+      const fields = await pages<{ fieldId: string }>(`${base}/${encodeURIComponent(type.id)}`);
+      for (const field of fields) ids.add(field.fieldId);
+    }
+    return ids;
+  }
+
   createField(def: JiraFieldDefinition): Promise<JiraField> {
     return this.json('POST', '/rest/api/3/field', def);
   }

@@ -143,6 +143,7 @@ export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEd
  */
 export async function regenerateDraft(deps: ApiDeps, issueKey: string, operatorHint?: string, opts: { external?: boolean } = {}) {
   const { cfg, status, client } = await liveStatus(deps, issueKey);
+  if (cfg.preparationMode === 'jira') throw new HttpError(409, 'jira-content-mode', 'La modalità testi Jira non usa l’IA per riscrivere le email');
   if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può rigenerare`);
   const draft = await readDraft(client, issueKey);
   if (!draft) throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');

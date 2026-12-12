@@ -4,6 +4,8 @@ import { leadsCache } from '../db/schema.js';
 import type { JiraClient } from './client.js';
 import { STATUS_OPTIONS } from '../../shared/schemas.js';
 import { SPACE_KEY_RE, type SpaceConfig } from '../../shared/schemas.js';
+import { jiraContentText } from './content.js';
+import { textToAdf } from './adf.js';
 
 export type OutreachStatus = (typeof STATUS_OPTIONS)[number];
 
@@ -17,6 +19,10 @@ export interface Lead {
   language?: string;
   country?: string;
   source?: string;
+  emailBody?: string;
+  followup1Body?: string;
+  followup2Body?: string;
+  emailSubject?: string;
   status: OutreachStatus;
   nextSendAt?: string;
   threadIds: string[];
@@ -46,11 +52,7 @@ export function parseLead(spaceKey: string, issueKey: string, fields: Record<str
   if (!email || !EMAIL_RE.test(email)) return null;
   const rawStatus = get(map.outreachStatus);
   if (rawStatus !== undefined && !isStatus(rawStatus)) return null;
-  const rawThreads = fields[map.threadIds];
-  const threadIds =
-    typeof rawThreads === 'string'
-      ? rawThreads.split('\n').map((s) => s.trim()).filter((s) => s !== '')
-      : [];
+  const threadIds = readThreadIds(fields[map.threadIds]);
   const lead: Lead = {
     issueKey,
     spaceKey,
@@ -65,6 +67,13 @@ export function parseLead(spaceKey: string, issueKey: string, fields: Record<str
     if (v !== undefined) (lead as unknown as Record<string, unknown>)[prop] = v;
   }
   const next = get(map.nextSendAt);
+  for (const prop of ['emailBody', 'followup1Body', 'followup2Body', 'emailSubject'] as const) {
+    try {
+      const id = map[prop];
+      const value = id ? jiraContentText(fields[id]) : undefined;
+      if (value !== undefined) lead[prop] = value;
+    } catch { /* An unsupported ADF value blocks only the corresponding send. */ }
+  }
   if (next !== undefined) lead.nextSendAt = next;
   return lead;
 }
@@ -184,7 +193,7 @@ export async function setLeadStatus(
 ): Promise<void> {
   const fields: Record<string, unknown> = { [cfg.fieldMap.outreachStatus]: { value: status } };
   if (extra.nextSendAt !== undefined) fields[cfg.fieldMap.nextSendAt] = extra.nextSendAt;
-  if (extra.threadIds !== undefined) fields[cfg.fieldMap.threadIds] = extra.threadIds.join('\n');
+  if (extra.threadIds !== undefined) fields[cfg.fieldMap.threadIds] = textToAdf(extra.threadIds.join('\n'));
   await client.updateFields(issueKey, fields);
 
   if (db) {
@@ -198,4 +207,10 @@ export async function setLeadStatus(
       .where(eq(leadsCache.issueKey, issueKey))
       .run();
   }
+}
+
+/** Old installations stored strings; Jira REST v3 returns ADF for the managed textarea. */
+export function readThreadIds(raw: unknown): string[] {
+  try { return (jiraContentText(raw) ?? '').split('\n').map((s) => s.trim()).filter(Boolean); }
+  catch { return []; }
 }

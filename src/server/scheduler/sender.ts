@@ -8,11 +8,12 @@ import { checkRecipient } from '../health/recipient.js';
 import type { HealthService } from '../health/service.js';
 import { logActivity, readActivity } from '../jira/activity.js';
 import type { JiraClient } from '../jira/client.js';
-import { matchesContactFilter, parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
+import { matchesContactFilter, parseLead, readThreadIds, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { readExclusions as readExclusionsDefault, type Exclusion } from '../jira/space-config.js';
 import { emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { composeEmail } from '../mail/compose.js';
+import { JiraContentError, prepareJiraContent } from '../jira/content.js';
 import { resolveSignature } from '../mail/signature.js';
 import type { ImapMailbox } from '../mail/imap.js';
 import type { SmtpSender } from '../mail/smtp.js';
@@ -587,6 +588,14 @@ export class SendLoop {
       text = draft.body;
       inReplyTo = draft.inReplyTo;
       references = draft.references;
+    } else if (cfg.preparationMode === 'jira') {
+      try {
+        ({ subject, text, inReplyTo, references } = await prepareJiraContent(client, cfg, lead, kindToTemplateKind[kind]!, mb.settings.displayName));
+      } catch (err) {
+        if (!(err instanceof JiraContentError)) return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), `jira-unreachable: ${message(err)}`);
+        await this.flagForAttention(cfg, lead, now, err.message, result);
+        return cancel(`jira-content-missing: ${err.message}`);
+      }
     } else {
       const language = resolveLanguage(lead, cfg);
       if (!(await (this.deps.languageReady ?? (() => true))(cfg.spaceKey, language))) {
@@ -803,7 +812,7 @@ export async function recoverClaims(
     const raw = issue.fields[map.outreachStatus];
     const status = typeof raw === 'object' && raw !== null && 'value' in raw ? raw.value : raw;
     if (status !== 'invio in corso') continue;
-    const threads = typeof issue.fields[map.threadIds] === 'string' ? (issue.fields[map.threadIds] as string).split('\n') : [];
+    const threads = readThreadIds(issue.fields[map.threadIds]);
     stuck.push({ key: issue.key, lastMessageId: threads.map((t) => t.trim()).filter(Boolean).at(-1) ?? 'n/a' });
   }
   const touched: string[] = [];

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
 import { eq } from 'drizzle-orm';
 import type { JiraClient } from '../../../src/server/jira/client.js';
+import { readThreadIds } from '../../../src/server/jira/leads.js';
 import type { Lead, OutreachStatus } from '../../../src/server/jira/leads.js';
 import { type Exclusion } from '../../../src/server/jira/space-config.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
@@ -166,7 +167,7 @@ function harness(opts: Options = {}): Harness {
   const cfgs: Record<string, SpaceConfig> = {};
   for (const [k, m] of Object.entries(spaces)) cfgs[k] = makeCfg(k, m);
   const mailboxes = new Map<string, MailboxRuntime>();
-  const appendToSent = vi.fn(async () => undefined);
+  const appendToSent = vi.fn(async (_raw: Buffer) => undefined);
   const smtp = {
     send: vi.fn(async () => {
       jira.events.push('smtp');
@@ -271,7 +272,7 @@ describe('SendLoop.tick: happy path and ordering', () => {
     const { messageId } = r.sent[0]!;
     expect(messageId).toMatch(/^<lo\.[a-z2-7]{26}@acme\.example>$/);
     expect(h.jira.status('LO-1')).toBe('primo contatto inviato');
-    expect(h.jira.field('LO-1', fieldMap.threadIds)).toBe(messageId);
+    expect(readThreadIds(h.jira.field('LO-1', fieldMap.threadIds))).toEqual([messageId]);
     expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(
       planFollowUp(T0, 1, [4, 9]).toUTC().toISO(),
     );
@@ -541,7 +542,7 @@ describe('SendLoop.tick: at most once', () => {
     expect(r.skipped[0]?.reason).toBe('lease-lost');
     expect(h.db.select().from(sendLog).all()).toEqual([]);
     expect(h.jira.status('LO-1')).toBe('da contattare');
-    expect(h.jira.field('LO-1', fieldMap.threadIds)).toBe('<old@a.example>');
+    expect(readThreadIds(h.jira.field('LO-1', fieldMap.threadIds))).toEqual(['<old@a.example>']);
     expect(pending(h, 'LO-1')?.state).toBe('pending');
   });
 
@@ -1073,5 +1074,97 @@ describe('SendLoop events', () => {
       .run();
     await recoverClaims(h.jira.asClient(), h.cfgs.LO!, h.db, T0, events);
     expect(events.list.map((e) => [e.type, e.issueKey])).toEqual([['conversation.needs_attention', 'LO-1']]);
+  });
+});
+
+
+describe('Jira precompiled content in the protected send pipeline', () => {
+  function jiraHarness() {
+    const h = harness();
+    const cfg = h.cfgs.LO!;
+    cfg.preparationMode = 'jira';
+    cfg.fieldMap = { ...cfg.fieldMap, emailBody: 'customfield_51', followup1Body: 'customfield_52', followup2Body: 'customfield_53', emailSubject: 'customfield_54' };
+    cfg.jiraContent = { subjectMode: 'fixed', fixedSubject: 'Literal {azienda}', optOutLine: 'Reply STOP to unsubscribe.' };
+    h.templates.pick = () => { throw new Error('must never access AI templates'); };
+    h.languageReady.mockImplementation(async () => { throw new Error('no AI provider installed'); });
+    return h;
+  }
+  it('sends exact Jira text with literal placeholders, signature and configured opt-out, without AI prerequisites', async () => {
+    const h = jiraHarness();
+    h.cfgs.LO!.signatureHtml = '<b>Configured signature</b>';
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Buenos días {nome},\n\nTexto original.\n\nConfigured signature' });
+    const result = await h.loop.tick(T0);
+    expect(result.sent).toHaveLength(1);
+    const raw = h.appendToSent.mock.calls[0]![0];
+    const mail = await simpleParser(raw);
+    expect(mail.subject).toBe('Literal {azienda}');
+    expect(mail.text?.trimEnd()).toBe('Buenos días {nome},\n\nTexto original.\n\nConfigured signature\n\nReply STOP to unsubscribe.');
+    expect(h.languageReady).not.toHaveBeenCalled();
+    expect(h.db.select().from(sendLog).get()?.templateId).toBeNull();
+    expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(planFollowUp(T0, 1, h.cfgs.LO!.limits.followUpDays).toUTC().toISO());
+  });
+  it.each(['first', 'followup1', 'followup2'] as const)('missing text blocks %s and flags the lead without claiming or sending', async (kind) => {
+    const h = jiraHarness();
+    const status = { first: 'da contattare', followup1: 'primo contatto inviato', followup2: 'follow-up 1' } as const;
+    enqueue(h, 'LO', 1, 'lead@example.test', status[kind], { [fieldMap.nextSendAt]: T0.toUTC().toISO() });
+    const result = await h.loop.tick(T0);
+    expect(result.sent).toHaveLength(0);
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(h.db.select().from(sendLog).all()).toHaveLength(0);
+    expect(result.skipped[0]?.reason).toContain('jira-content-missing');
+    expect(h.jira.comments).toHaveLength(1);
+  });
+  it('re-reads mapped subject and ADF body from Jira just before the send', async () => {
+    const h = jiraHarness();
+    h.cfgs.LO!.jiraContent.subjectMode = 'field';
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Old', customfield_54: 'Old subject' });
+    h.jira.issues.get('LO-1')!.customfield_51 = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Updated' }, { type: 'hardBreak' }, { type: 'text', text: 'unchanged language' }] }] };
+    h.jira.issues.get('LO-1')!.customfield_54 = 'Updated subject';
+    await h.loop.tick(T0);
+    const mail = await simpleParser(h.appendToSent.mock.calls[0]![0]);
+    expect(mail.subject).toBe('Updated subject');
+    expect(mail.text).toContain('Updated\nunchanged language');
+  });
+  it.each(['followup1', 'followup2'] as const)('%s keeps original subject and message references despite configuration changes', async (kind) => {
+    const h = jiraHarness();
+    const root = '<first@example.test>';
+    const previous = '<followup1@example.test>';
+    const threads = kind === 'followup1' ? [root] : [root, previous];
+    enqueue(h, 'LO', 1, 'lead@example.test', kind === 'followup1' ? 'primo contatto inviato' : 'follow-up 1', {
+      [fieldMap.nextSendAt]: T0.toUTC().toISO(), [fieldMap.threadIds]: threads.join('\n'), customfield_52: 'Follow-up uno', customfield_53: 'Follow-up due',
+    });
+    await logActivity(h.jira.asClient(), 'LO-1', { direction: 'out', at: T0.minus({ days: 7 }).toUTC().toISO()!, subject: 'Original subject', body: 'First', messageId: root });
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    const mail = await simpleParser(h.appendToSent.mock.calls[0]![0]);
+    expect(mail.subject).toBe('Original subject');
+    expect(mail.inReplyTo).toBe(threads.at(-1));
+    expect([mail.references].flat()).toEqual(threads);
+    expect(mail.text).toContain(kind === 'followup1' ? 'Follow-up uno' : 'Follow-up due');
+  });
+  it('blocks orphan follow-ups rather than creating a new thread', async () => {
+    const h = jiraHarness();
+    enqueue(h, 'LO', 1, 'lead@example.test', 'primo contatto inviato', { [fieldMap.nextSendAt]: T0.toUTC().toISO(), customfield_52: 'Ready' });
+    await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
+  });
+  it('does not send twice after queue rebuild, restart, or Jira state regression', async () => {
+    const h = jiraHarness();
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Only once' });
+    await h.loop.tick(T0);
+    h.jira.issues.get('LO-1')![fieldMap.outreachStatus] = { value: 'da contattare' };
+    rebuildQueue(h.db, h.leads, T0.plus({ minutes: 10 }));
+    await h.loop.tick(T0.plus({ minutes: 10 }));
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(h.db.select().from(sendLog).all()).toHaveLength(1);
+  });
+  it('preserves exclusions and mailbox safety blocks', async () => {
+    const h = jiraHarness();
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Ready' });
+    h.exclusions.push({ address: 'lead@example.test', reason: 'unsubscribe', at: T0.toISO()! });
+    await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
   });
 });

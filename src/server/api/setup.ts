@@ -36,6 +36,10 @@ const mappingBody = z.strictObject({
   language: z.string().min(1).optional(),
   country: z.string().min(1).optional(),
   source: z.string().min(1).optional(),
+  emailBody: z.string().min(1).optional(),
+  followup1Body: z.string().min(1).optional(),
+  followup2Body: z.string().min(1).optional(),
+  emailSubject: z.string().min(1).optional(),
 });
 
 const applyBody = z.strictObject({
@@ -118,9 +122,16 @@ export const setupRoutes =
     });
 
     /** Jira fields (id and name) for the mapping step of the wizard. */
-    app.get('/setup/fields', async () => ({
-      fields: (await deps.jira().listFields()).map((f) => ({ id: f.id, name: f.name, custom: f.custom === true })),
-    }));
+    app.get('/setup/fields', async (req) => {
+      const { project } = parse(z.object({ project: z.string().regex(/^[A-Z][A-Z0-9_]+$/).optional() }), req.query);
+      const client = deps.jira();
+      const fields = await client.listFields();
+      let available: Set<string> | undefined;
+      if (project) {
+        try { available = await client.projectFieldIds(project); } catch { /* Global list remains usable without metadata permissions. */ }
+      }
+      return { fields: fields.map((f) => ({ id: f.id, name: f.name, custom: f.custom === true, ...(project ? { projectAvailable: available?.has(f.id) ?? null } : {}) })) };
+    });
 
     app.get('/setup/spaces/:key/plan', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
@@ -139,10 +150,12 @@ export const setupRoutes =
       // Keeps the limits and the automatic mode of a space that is being prepared again.
       const existing = await readSpaceConfig(client, key);
       const ids = await applySpaceSetup(client, plan);
-      const merged = mergeManagedFields(body.fieldMap, ids);
+      const merged = mergeManagedFields({ ...existing?.fieldMap, ...body.fieldMap }, ids);
       // A language or source field the user mapped explicitly wins over the managed one.
       const fieldMap = fieldMapSchema.parse({
         ...merged,
+        ...existing?.fieldMap,
+        ...body.fieldMap,
         ...(body.fieldMap.language ? { language: body.fieldMap.language } : {}),
         ...(body.fieldMap.source ? { source: body.fieldMap.source } : {}),
       });

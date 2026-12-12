@@ -630,6 +630,17 @@ export class InboxLoop {
       return { kind: 'unsubscribe', receivedAt };
     }
 
+    if (cfg.preparationMode === 'jira') {
+      const next = lead.status === 'richiede attenzione' ? lead.status : 'in conversazione';
+      await setLeadStatus(client, cfg, row.issueKey, next, {}, db);
+      emitLeadTransition(this.deps.events, { spaceKey: cfg.spaceKey, issueKey: row.issueKey, from: lead.status, to: next });
+      db.update(queue).set({ state: 'cancelled' }).where(and(eq(queue.issueKey, row.issueKey), eq(queue.state, 'pending'))).run();
+      await discardDraft(client, row.issueKey, (a) => a.toLowerCase() === ctx.address.toLowerCase() ? ctx.mb.imap : undefined).catch(
+        (err) => ctx.result.warnings.push(`${row.issueKey}: clearing the previous draft failed: ${message(err)}`),
+      );
+      return { kind: 'reply', receivedAt };
+    }
+
     // 3. Classify and draft with the AI, then apply the deterministic rules.
     const language = detectReplyLanguage(reply.textTrimmed, resolveLanguage(lead, cfg));
     let analysis: ReplyAnalysis | Error;

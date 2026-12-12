@@ -409,3 +409,24 @@ describe('JiraClient', () => {
     expect(urls[0]).toContain('startAt=0');
   });
 });
+
+describe('project field metadata', () => {
+  it('paginates issue types and their fields, merging IDs available for any issue type', async () => {
+    const calls: string[] = [];
+    server.use(
+      http.get(`${BASE}/rest/api/3/issue/createmeta/LO/issuetypes`, ({ request }) => {
+        const offset = Number(new URL(request.url).searchParams.get('startAt'));
+        calls.push(`types:${offset}`);
+        return HttpResponse.json({ issueTypes: [{ id: offset ? '2' : '1' }], total: 2 });
+      }),
+      http.get(`${BASE}/rest/api/3/issue/createmeta/LO/issuetypes/:id`, ({ params, request }) => {
+        const offset = Number(new URL(request.url).searchParams.get('startAt'));
+        calls.push(`${params.id}:${offset}`);
+        return HttpResponse.json({ fields: [{ fieldId: params.id === '1' ? `customfield_${offset}` : 'customfield_shared' }], total: params.id === '1' ? 2 : 1 });
+      }),
+    );
+    const { client } = makeClient();
+    expect([...(await client.projectFieldIds('LO'))]).toEqual(['customfield_0', 'customfield_1', 'customfield_shared']);
+    expect(calls).toEqual(['types:0', 'types:1', '1:0', '1:1', '2:0']);
+  });
+});

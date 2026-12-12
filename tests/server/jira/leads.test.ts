@@ -1,3 +1,4 @@
+import { textToAdf } from '../../../src/server/jira/adf.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -181,7 +182,7 @@ describe('setLeadStatus', () => {
     expect(a.fields).toMatchObject({
       customfield_8: { value: 'primo contatto inviato' },
       customfield_9: '2026-12-14T08:00:00.000Z',
-      customfield_10: 'm1\nm2',
+      customfield_10: textToAdf('m1\nm2'),
     });
     expect(db.select().from(leadsCache).get()).toMatchObject({
       outreachStatus: 'primo contatto inviato',

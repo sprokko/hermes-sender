@@ -1,3 +1,4 @@
+import { readThreadIds } from '../../src/server/jira/leads.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -348,7 +349,7 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
       expect(fake.find(key)!.fields[fieldMap.nextSendAt]).toBeTruthy();
       expect(await directions(key)).toEqual(['out']);
     }
-    expect(fake.find(annaKey)!.fields[fieldMap.threadIds]).toBe(firstToAnna.messageId);
+    expect(readThreadIds(fake.find(annaKey)!.fields[fieldMap.threadIds])).toEqual([firstToAnna.messageId]);
     expect(status(noEmailKey)).toBe('da contattare');
     expect(await directions(noEmailKey)).toEqual([]);
 

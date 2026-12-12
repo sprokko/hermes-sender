@@ -37,6 +37,10 @@ export const fieldMapSchema = z.object({
   language: z.string().min(1).optional(),
   country: z.string().min(1).optional(),
   source: z.string().min(1).optional(),
+  emailBody: z.string().min(1).optional(),
+  followup1Body: z.string().min(1).optional(),
+  followup2Body: z.string().min(1).optional(),
+  emailSubject: z.string().min(1).optional(),
   outreachStatus: z.string().min(1),
   nextSendAt: z.string().min(1),
   threadIds: z.string().min(1),
@@ -75,12 +79,21 @@ export const emailStyleSchema = z.object({
 export type EmailStyle = z.infer<typeof emailStyleSchema>;
 export const DEFAULT_EMAIL_STYLE: EmailStyle = { font: 'arial', sizePx: 14, color: '#222222' };
 
+export const jiraContentSchema = z.object({
+  subjectMode: z.enum(['field', 'fixed']).default('field'),
+  fixedSubject: z.string().max(300).default(''),
+  /** Literal footer configured by the operator; never translated by AI. */
+  optOutLine: z.string().min(1).max(2000).default('Se non desidera ricevere altre comunicazioni, risponda a questa email scrivendo «disiscrivimi».'),
+});
+
 export const spaceConfigSchema = z.object({
   spaceKey: z.string().min(1),
   company: z.string().min(1),
   mailbox: z.email(),
   defaultLanguage: z.string().regex(/^[a-z]{2}$/),
   autoMode: z.boolean().default(false),
+  preparationMode: z.enum(['ai', 'jira']).default('ai'),
+  jiraContent: jiraContentSchema.default(() => jiraContentSchema.parse({})),
   /**
    * Lets an external AI (MCP) approve drafts of this space. Off by default: approving sends the email, so it
    * removes the human approval. Never settable through MCP; only from the settings page.
