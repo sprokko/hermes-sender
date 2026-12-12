@@ -311,7 +311,7 @@ export async function extractZipToVersion(rootDir, zipPath, version, { tarComman
   }
 }
 
-/** Copies <dataDir>/lead-outreach.sqlite to <dataDir>/backups/pre-<version>-<timestamp>.sqlite if present. */
+/** Backs up the SQLite database to <dataDir>/backups before an update. */
 export async function backupDatabase(dataDirPath, version, now = new Date()) {
   const dbPath = join(dataDirPath, DB_FILENAME);
   if (!existsSync(dbPath)) return null;
@@ -961,7 +961,7 @@ export async function main() {
   try {
     await launcher.start();
   } catch (err) {
-    console.error(`[launcher] Impossibile avviare Lead Outreach: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`[launcher] Impossibile avviare hermes sender: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
   }
 }

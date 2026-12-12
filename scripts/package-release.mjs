@@ -41,7 +41,7 @@ if (missing.length) {
   process.exit(1);
 }
 
-const stage = mkdtempSync(join(tmpdir(), 'lead-outreach-pkg-'));
+const stage = mkdtempSync(join(tmpdir(), 'hermes-sender-pkg-'));
 try {
   for (const e of entries) cpSync(join(root, e), join(stage, e), { recursive: true });
   mkdirSync(outDir, { recursive: true });

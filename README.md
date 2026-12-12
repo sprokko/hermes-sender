@@ -22,7 +22,7 @@ La build dell'installer è definita in `.github/workflows/release.yml`. La distr
 
 ## Prova rapida con dati finti
 
-Per vedere l'interfaccia e il flusso senza toccare nulla di reale. Dopo l'installazione:
+Per vedere l'interfaccia e il flusso senza toccare nulla di reale, nel checkout di sviluppo:
 
 ```
 npm run dev:mock

@@ -16,7 +16,8 @@ internal static class Program
         using var mutex = new Mutex(true, "Local\\hermes-sender-tray", out var firstInstance);
         if (!firstInstance)
         {
-            OpenBrowser();
+            // The first tray instance opens the browser after the service is ready.
+            if (IsReadyAsync().GetAwaiter().GetResult()) OpenBrowser();
             return;
         }
 
@@ -37,6 +38,23 @@ internal static class Program
         {
             UseShellExecute = true,
         });
+    }
+
+    private static async Task<bool> IsReadyAsync()
+    {
+        try
+        {
+            using var response = await Http.GetAsync(new Uri(LocalUrl, "api/health"));
+            if (!response.IsSuccessStatusCode) return false;
+            using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
+            return body.RootElement.TryGetProperty("ok", out var ok) && ok.GetBoolean()
+                && body.RootElement.TryGetProperty("product", out var product)
+                && product.GetString() == "hermes-sender";
+        }
+        catch (HttpRequestException) { return false; }
+        catch (TaskCanceledException) { return false; }
+        catch (JsonException) { return false; }
+        catch (InvalidOperationException) { return false; }
     }
 
     private sealed class TrayContext : ApplicationContext
@@ -76,21 +94,6 @@ internal static class Program
             statusTimer.Tick += async (_, _) => await RefreshStatusAsync();
             statusTimer.Start();
             _ = StartAsync();
-        }
-
-        private async Task<bool> IsReadyAsync()
-        {
-            try
-            {
-                using var response = await Http.GetAsync(new Uri(LocalUrl, "api/health"));
-                if (!response.IsSuccessStatusCode) return false;
-                using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync());
-                return body.RootElement.TryGetProperty("ok", out var ok) && ok.GetBoolean()
-                    && body.RootElement.TryGetProperty("product", out var product)
-                    && product.GetString() == "hermes-sender";
-            }
-            catch (HttpRequestException) { return false; }
-            catch (TaskCanceledException) { return false; }
         }
 
         private async Task StartAsync()

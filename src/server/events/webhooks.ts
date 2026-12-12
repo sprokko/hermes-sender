@@ -180,7 +180,7 @@ export class WebhookDispatcher {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'User-Agent': 'lead-outreach',
+          'User-Agent': 'hermes-sender',
           'X-LeadOutreach-Event': type,
           [SIGNATURE_HEADER]: sign(secret, body),
         },

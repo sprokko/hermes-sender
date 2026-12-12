@@ -1,8 +1,8 @@
 @echo off
-title Lead Outreach
+title hermes sender
 where node >nul 2>nul
 if errorlevel 1 (
-    echo Node.js non trovato. Installa Node.js 22 o successivo da https://nodejs.org e riprova.
+    echo Node.js non trovato. Avvia hermes sender dal collegamento installato oppure installa Node.js 26 per lo sviluppo.
     pause
     exit /b 1
 )
