@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,7 +43,15 @@ if (missing.length) {
 
 const stage = mkdtempSync(join(tmpdir(), 'hermes-sender-pkg-'));
 try {
-  for (const e of entries) cpSync(join(root, e), join(stage, e), { recursive: true });
+  for (const e of entries) cpSync(join(root, e), join(stage, e), {
+    recursive: true,
+    // @fastify/send ships a Unicode snowman test fixture. The Windows tar bundled with the
+    // installed 0.3.0 updater cannot decode those ZIP entries. They are never used at runtime.
+    filter: (source) => {
+      const path = relative(root, source).replaceAll('\\', '/');
+      return path !== 'node_modules/@fastify/send/test' && !path.startsWith('node_modules/@fastify/send/test/');
+    },
+  });
   mkdirSync(outDir, { recursive: true });
   const zipPath = join(outDir, zipName);
   rmSync(zipPath, { force: true });

@@ -132,6 +132,8 @@ process.on('disconnect',()=>process.exit(0));
   while (Date.now() < deadline) {
     const state = JSON.parse(readFileSync(join(rootDir, 'current.json'), 'utf8'));
     if (state.current === version) break;
+    const status = JSON.parse(readFileSync(join(rootDir, 'update-status.json'), 'utf8'));
+    assert.notEqual(status.state, 'error', status.error ?? 'Update failed');
     await setTimeout(200);
   }
   assert.equal(JSON.parse(readFileSync(join(rootDir, 'current.json'), 'utf8')).current, version, 'Real package upgrade failed');

@@ -13,6 +13,9 @@ New-Item (Join-Path $stage 'assets') -ItemType Directory -Force | Out-Null
 foreach ($name in @('dist', 'node_modules', 'drizzle', 'package.json', 'launcher')) {
     Copy-Item (Join-Path $projectRoot $name) (Join-Path $versionDir $name) -Recurse -Force
 }
+# Keep the installer payload consistent with the updater: dependency test fixtures are not runtime files.
+$dependencyTests = Join-Path $versionDir 'node_modules/@fastify/send/test'
+if (Test-Path $dependencyTests) { Remove-Item $dependencyTests -Recurse -Force }
 Copy-Item (Join-Path $projectRoot 'launcher/launcher.mjs') (Join-Path $stage 'launcher.mjs')
 Copy-Item (Join-Path $projectRoot 'assets/hermes-sender.ico') (Join-Path $stage 'assets/hermes-sender.ico')
 Copy-Item (Join-Path $projectRoot 'windows/tray/publish/hermes-sender.exe') (Join-Path $stage 'hermes-sender.exe')
