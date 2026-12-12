@@ -34,3 +34,19 @@ describe('KeyringSecretStore error handling (fake Entry, no OS keyring)', () => 
     await expect(s.delete('k')).resolves.toBeUndefined();
   });
 });
+
+it('reopens the existing hermes-sender credential namespace without migration', async () => {
+  const saved = new Map<string, string>();
+  const fakeEntry = (service: string, key: string): KeyringEntry => ({
+    getPassword: () => saved.get(`${service}:${key}`),
+    setPassword: (value) => { saved.set(`${service}:${key}`, value); },
+    deletePassword: () => saved.delete(`${service}:${key}`),
+  });
+  const old = new KeyringSecretStore('hermes-sender', fakeEntry);
+  await old.set('jira-token', 'synthetic-jira-token');
+  await old.set('mailbox:sender@example.test', 'synthetic-mail-password');
+  const updated = new KeyringSecretStore(undefined, fakeEntry);
+  expect(await updated.get('jira-token')).toBe('synthetic-jira-token');
+  expect(await updated.get('mailbox:sender@example.test')).toBe('synthetic-mail-password');
+  expect(saved.size).toBe(2);
+});

@@ -1,3 +1,7 @@
+import { openDb } from '../../src/server/db/index.js';
+import { leadsCache, sendLog } from '../../src/server/db/schema.js';
+import { loadSettings, saveSettings } from '../../src/server/config/local-settings.js';
+import { getMachine } from '../../src/server/config/machine.js';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -134,6 +138,7 @@ function buildPackageZip(
   version: string,
   opts: {
     healthy?: boolean;
+    serverScript?: string;
     launcherContent?: string;
     startCmdContent?: string;
     corruptSha?: boolean;
@@ -144,7 +149,7 @@ function buildPackageZip(
   writeFileSync(join(stageDir, 'package.json'), JSON.stringify({ name: 'fake-server', version, type: 'module' }));
   writeFileSync(
     join(stageDir, 'dist', 'server', 'index.js'),
-    opts.healthy === false ? crashingServerScript() : healthyServerScript(version),
+    opts.serverScript ?? (opts.healthy === false ? crashingServerScript() : healthyServerScript(version)),
   );
   if (opts.launcherContent !== undefined || opts.startCmdContent !== undefined) {
     mkdirSync(join(stageDir, 'launcher'), { recursive: true });
@@ -257,6 +262,36 @@ afterEach(async () => {
   }
 });
 
+
+/** Real app schema and synthetic installation state; no OS keyring or external services. */
+function seedInstalledData(dir: string) {
+  const settings = saveSettings({ jira: { baseUrl: 'https://example.atlassian.net', email: 'operator@example.test' },
+    ai: { provider: 'codex' }, autoUpdate: true,
+    mailboxes: [{ address: 'sender@example.test', displayName: 'Sender', firstUseDate: '2026-01-01' }],
+    handedOverSpaces: ['XX'],
+  }, dir);
+  const machine = getMachine(dir);
+  const db = openDb(join(dir, 'hermes-sender.sqlite'));
+  db.insert(leadsCache).values({ issueKey: 'XX-1', spaceKey: 'XX', email: 'lead@example.test', outreachStatus: 'primo contatto inviato', threadMessageIds: ['<sent@example.test>'], updatedAt: '2026-12-01T10:00:00Z' }).run();
+  db.insert(sendLog).values({ mailbox: 'sender@example.test', spaceKey: 'XX', issueKey: 'XX-1', recipient: 'lead@example.test', messageId: '<sent@example.test>', kind: 'first', sentAt: '2026-12-01T10:00:00Z', result: 'sent' }).run();
+  const history = db.select().from(sendLog).all();
+  const leads = db.select().from(leadsCache).all();
+  db.$client.close();
+  const settingsBytes = readFileSync(join(dir, 'settings.json'));
+  const machineBytes = readFileSync(join(dir, 'machine.json'));
+  return () => {
+    expect(readFileSync(join(dir, 'settings.json'))).toEqual(settingsBytes);
+    expect(readFileSync(join(dir, 'machine.json'))).toEqual(machineBytes);
+    expect(loadSettings(dir)).toEqual(settings);
+    expect(getMachine(dir).id).toBe(machine.id);
+    const reopened = openDb(join(dir, 'hermes-sender.sqlite'));
+    try {
+      expect(reopened.select().from(sendLog).all()).toEqual(history);
+      expect(reopened.select().from(leadsCache).all()).toEqual(leads);
+    } finally { reopened.$client.close(); }
+  };
+}
+
 describe('launcher pure helpers', () => {
   it('compares semver numerically and ignores invalid or prerelease versions', () => {
     expect(parseSemver('v1.2.3')).toEqual([1, 2, 3]);
@@ -346,13 +381,14 @@ describe('launcher end-to-end flows', () => {
   it('updates successfully, switches current.json, backs up db, syncs launcher files, and prunes old versions', async () => {
     const rootDir = makeTempDir('home-');
     const dataDir = makeTempDir('data-');
+    const assertPreserved = seedInstalledData(dataDir);
     const zipOutDir = makeTempDir('zips-');
     const port = await getFreePort();
     const api = await startFakeReleaseServer();
 
     installVersionDir(rootDir, '0.0.9');
-    installVersionDir(rootDir, '0.1.0');
-    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.1.0', previous: '0.0.9', rejected: [] }));
+    installVersionDir(rootDir, '0.3.0');
+    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.3.0', previous: '0.0.9', rejected: [] }));
     writeFileSync(join(rootDir, 'launcher.mjs'), '// old launcher\n');
     writeFileSync(join(rootDir, 'start.cmd'), '@echo off\r\n');
     const db = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'));
@@ -360,14 +396,14 @@ describe('launcher end-to-end flows', () => {
     db.prepare('INSERT INTO sample VALUES (?)').run('fake-db-bytes');
     db.close();
 
-    const pkg = buildPackageZip(zipOutDir, '0.2.0', {
-      launcherContent: '// new launcher v0.2.0\n',
+    const pkg = buildPackageZip(zipOutDir, '0.4.0', {
+      launcherContent: '// new launcher v0.4.0\n',
       startCmdContent: '@echo off\r\ntitle Lead Outreach v2\r\n',
     });
     const zipUrl = api.addAsset(pkg.zipName, readFileSync(pkg.zipPath));
     const shaUrl = api.addAsset(pkg.shaName, pkg.sha256Content);
     api.setRelease({
-      tag_name: 'v0.2.0',
+      tag_name: 'v0.4.0',
       draft: false,
       prerelease: false,
       assets: [
@@ -403,7 +439,7 @@ describe('launcher end-to-end flows', () => {
       launcher: string;
       statusFile: string;
     };
-    expect(healthBefore.version).toBe('0.1.0');
+    expect(healthBefore.version).toBe('0.3.0');
     expect(healthBefore.launcher).toBe('1');
     expect(healthBefore.statusFile).toBe(join(rootDir, 'update-status.json'));
 
@@ -417,34 +453,35 @@ describe('launcher end-to-end flows', () => {
 
     // Verify new version is serving
     const healthAfter = (await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string };
-    expect(healthAfter.version).toBe('0.2.0');
+    expect(healthAfter.version).toBe('0.4.0');
 
     // Verify current.json & update-status.json
-    expect(readCurrentState(rootDir)).toEqual({ current: '0.2.0', previous: '0.1.0', rejected: [] });
+    expect(readCurrentState(rootDir)).toEqual({ current: '0.4.0', previous: '0.3.0', rejected: [] });
     const status = readUpdateStatus(rootDir);
-    expect(status?.current).toBe('0.2.0');
-    expect(status?.latest).toBe('0.2.0');
+    expect(status?.current).toBe('0.4.0');
+    expect(status?.latest).toBe('0.4.0');
     expect(status?.state).toBe('idle');
     expect(status?.error).toBeNull();
     expect(status?.autoUpdate).toBe(true);
     expect(status?.checkedAt).toBeTruthy();
 
     // Verify launcher self-update files copied and logged
-    expect(readFileSync(join(rootDir, 'launcher.mjs'), 'utf8')).toBe('// new launcher v0.2.0\n');
+    expect(readFileSync(join(rootDir, 'launcher.mjs'), 'utf8')).toBe('// new launcher v0.4.0\n');
     expect(readFileSync(join(rootDir, 'start.cmd'), 'utf8')).toBe('@echo off\r\ntitle Lead Outreach v2\r\n');
     expect(logs.some((l) => l.includes('Launcher aggiornato'))).toBe(true);
 
-    // Verify old version 0.0.9 was pruned, keeping only 0.1.0 and 0.2.0
+    // Verify old version 0.0.9 was pruned, keeping only 0.3.0 and 0.4.0
     const keptVersions = readdirSync(join(rootDir, 'versions')).sort();
-    expect(keptVersions).toEqual(['0.1.0', '0.2.0']);
+    expect(keptVersions).toEqual(['0.3.0', '0.4.0']);
 
     // Verify DB backup was created
     const backups = readdirSync(join(dataDir, 'backups'));
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toMatch(/^pre-0\.2\.0-.*\.sqlite$/);
+    expect(backups[0]).toMatch(/^pre-0\.4\.0-.*\.sqlite$/);
     const restored = new DatabaseSync(join(dataDir, 'backups', backups[0]), { readOnly: true });
     expect(restored.prepare('SELECT value FROM sample').get()?.value).toBe('fake-db-bytes');
     restored.close();
+    assertPreserved();
   });
 
   it('rejects a package with mismatched SHA-256, deletes download, and keeps current version running', async () => {
@@ -509,6 +546,7 @@ describe('launcher end-to-end flows', () => {
   it('rolls back to previous version and marks failed release as rejected when health check fails', async () => {
     const rootDir = makeTempDir('home-rb-');
     const dataDir = makeTempDir('data-rb-');
+    const assertPreserved = seedInstalledData(dataDir);
     const zipOutDir = makeTempDir('zips-rb-');
     const port = await getFreePort();
     const api = await startFakeReleaseServer();
@@ -516,7 +554,14 @@ describe('launcher end-to-end flows', () => {
     installVersionDir(rootDir, '0.1.0');
     writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.1.0', previous: null, rejected: [] }));
 
-    const badPkg = buildPackageZip(zipOutDir, '0.2.0', { healthy: false });
+    const badPkg = buildPackageZip(zipOutDir, '0.2.0', { healthy: false, serverScript: `
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
+const db = new DatabaseSync(join(process.env.HERMES_SENDER_DATA_DIR, 'hermes-sender.sqlite'));
+db.exec('DELETE FROM send_log; DELETE FROM leads_cache; CREATE TABLE failed_migration(x TEXT)');
+db.close();
+process.exit(1);
+` });
     const badZipUrl = api.addAsset(badPkg.zipName, readFileSync(badPkg.zipPath));
     const badShaUrl = api.addAsset(badPkg.shaName, badPkg.sha256Content);
     api.setRelease({
@@ -531,7 +576,7 @@ describe('launcher end-to-end flows', () => {
       rootDir,
       dataDir,
       port,
-      env: { ...process.env, PORT: String(port) },
+      env: { ...process.env, PORT: String(port), HERMES_SENDER_DATA_DIR: dataDir },
       releasesUrl: api.url,
       checkOnStart: false,
       checkIntervalMs: 0,
@@ -547,6 +592,10 @@ describe('launcher end-to-end flows', () => {
     await launcher.start();
     const result = await launcher.checkForUpdates();
     expect(result.outcome).toBe('rolled-back');
+    assertPreserved();
+    const restoredDb = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'), { readOnly: true });
+    expect(restoredDb.prepare("SELECT name FROM sqlite_master WHERE name = 'failed_migration'").get()).toBeUndefined();
+    restoredDb.close();
 
     // Back to 0.1.0 and 0.2.0 is rejected
     expect(readCurrentState(rootDir)).toEqual({

@@ -14,6 +14,9 @@ Al primo avvio, la configurazione guida la scelta tra Claude Code e Codex, la co
 
 Gli aggiornamenti stabili vengono controllati all'avvio e ogni sei ore. Il launcher verifica SHA-256, crea un backup coerente del database SQLite e torna alla versione precedente se quella nuova non parte. Il controllo manuale e l'interruttore degli aggiornamenti sono in Impostazioni.
 
+La versione 0.4.0 aggiunge le email precompilate nei campi Jira, senza provider IA, e la mappatura ricercabile per progetto. Vedi [configurazione e aggiornamento senza reinstallazione](docs/jira-precompiled-emails.md). Le installazioni esistenti conservano la modalità IA finché non viene cambiata nelle impostazioni.
+
+
 ## Sviluppo
 
 Serve Node.js 26 o successivo. Nel checkout `sprokko/hermes-sender` esegui `npm ci`, `npm run build` e `npm run dev:mock` per provare l'app con dati simulati. Il modo mock non invia email e non usa account commerciali. Esegui `npm test`, `npm run typecheck` e `npm run lint` prima di proporre modifiche. I test SMTP e IMAP usano GreenMail come indicato in `docker-compose.test.yml`.
@@ -41,17 +44,17 @@ Per fermarla: `Ctrl+C`.
 Alla prima apertura parte la procedura guidata (**Configurazione**), in sei passi. Ogni passo si salva da solo e puoi riprendere in qualsiasi momento.
 
 1. **Jira**: indirizzo del sito, email, token API; pulsante di test della connessione.
-2. **IA**: scegli Claude Code o Codex e verifica che il comando risponda.
+2. **IA**: scegli Claude Code o Codex e verifica che il comando risponda, oppure continua senza IA se userai i testi Jira.
 3. **Caselle IONOS**: indirizzo, nome del mittente, password, data di inizio uso (serve al piano di riscaldamento). I server sono precompilati (`smtp.ionos.it`, `imap.ionos.it`).
 4. **Spazi**: scegli gli spazi Jira da usare e per ciascuno azienda, casella mittente e lingua predefinita. Ogni spazio deve essere un progetto **gestito dall'azienda** (company-managed): i progetti gestiti dal team non sono supportati e la preparazione li rifiuta con un messaggio chiaro.
 5. **Preparazione**: l'app mostra i campi personalizzati e l'issue di configurazione che le servono, e le schermate del progetto a cui aggiungerà i campi; crea e aggiunge tutto solo all'ultimo passo, dopo la tua conferma. Se un campo esiste già, lo usa; se è già su una schermata, non lo tocca. Aggiungere i campi alle schermate richiede i **permessi di amministratore Jira**: senza, Jira rifiuta la modifica e l'app te lo dice, indicando quali schermate sono state aggiornate.
-6. **Mappatura dei campi**: quale campo dell'issue contiene email, nome, cognome, azienda, lingua e provenienza del lead.
+6. **Mappatura dei campi**: cerca per nome o ID Jira i campi del lead, i tre testi delle email e l’oggetto. Nelle impostazioni dello spazio puoi modificare la mappatura e scegliere tra Generazione IA e Testi precompilati in Jira.
 
 Prima di inviare qualunque cosa:
 
 - configura SPF, DKIM e DMARC del dominio e rispetta il riscaldamento (`docs/setup-ionos.md`);
 - controlla la pagina **Salute casella** dello spazio: con il semaforo rosso gli invii della casella sono fermi;
-- genera o scrivi i **Template** dello spazio e rivedili.
+- in modalità IA genera o scrivi i **Template** dello spazio e rivedili; in modalità Jira mappa i testi, configura l’oggetto e controlla l’anteprima.
 
 Sezioni di ogni spazio: Conversazioni, Lead, Coda di invio, Template, Salute casella, Impostazioni.
 
