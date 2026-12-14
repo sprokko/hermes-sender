@@ -1,13 +1,29 @@
 import { createHmac } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { WebhookLocal } from '../config/local-settings.js';
 import type { SecretStore } from '../config/secrets.js';
 import type { Db } from '../db/index.js';
-import { webhookStatus } from '../db/schema.js';
+import { webhookEmailEvents, webhookOutbox, webhookStatus } from '../db/schema.js';
 import { appBaseUrl } from '../port.js';
-import { type EventPayload } from './bus.js';
+import { type EventPayload, type EventType } from './bus.js';
 
-export type WebhookConfig = WebhookLocal;
+export type WebhookConfig = Omit<WebhookLocal, 'events'> & { events: EventType[] };
+
+export function withEmailEvent(db: Db, hooks: WebhookLocal[]): WebhookConfig[] {
+  const enabled = new Set(db.select().from(webhookEmailEvents).all().map((row) => row.webhookId));
+  return hooks.map((hook) => ({
+    ...hook,
+    events: enabled.has(hook.id) ? [...hook.events, 'email.sent'] : hook.events,
+  }));
+}
+
+export function storeEmailEvent(db: Db, webhookId: string, enabled: boolean): void {
+  if (enabled) db.insert(webhookEmailEvents).values({ webhookId }).onConflictDoNothing().run();
+  else {
+    db.delete(webhookEmailEvents).where(eq(webhookEmailEvents.webhookId, webhookId)).run();
+    db.delete(webhookOutbox).where(eq(webhookOutbox.webhookId, webhookId)).run();
+  }
+}
 
 export const SIGNATURE_HEADER = 'X-LeadOutreach-Signature';
 export const REQUEST_TIMEOUT_MS = 10_000;
@@ -72,6 +88,7 @@ export class WebhookDispatcher {
   private readonly sleeps = new Map<unknown, () => void>();
   private readonly controllers = new Set<AbortController>();
   private stopped = false;
+  private readonly pending = new Set<string>();
 
   constructor(private readonly deps: WebhookDispatcherDeps) {
     this.fetchFn = deps.fetch ?? fetch;
@@ -82,11 +99,65 @@ export class WebhookDispatcher {
   /** Allows deliveries again after a `stop()` (the runtime can be started again). */
   start(): void {
     this.stopped = false;
+    this.resumeOutbox();
+  }
+
+  /** Called by the event bus inside the same SQLite transaction as SMTP acceptance. */
+  persist(event: EventPayload): void {
+    if (event.type !== 'email.sent') return;
+    for (const hook of this.deps.webhooks()) {
+      if (!hook.enabled || !hook.events.includes(event.type)) continue;
+      this.deps.db.insert(webhookOutbox).values({
+        webhookId: hook.id, eventId: event.id, body: JSON.stringify(event), nextAt: this.now().getTime(),
+      }).onConflictDoNothing().run();
+    }
+  }
+
+  private resumeOutbox(eventId?: number): void {
+    for (const row of this.deps.db.select().from(webhookOutbox)
+      .where(eventId === undefined ? undefined : eq(webhookOutbox.eventId, eventId)).all()) {
+      const key = `${row.webhookId}/${row.eventId}`;
+      if (this.pending.has(key)) continue;
+      this.pending.add(key);
+      // Start after the acceptance transaction commits.
+      const run = Promise.resolve().then(() => this.deliverPersistent(row))
+        .catch(() => undefined)
+        .finally(() => { this.pending.delete(key); this.inflight.delete(run); });
+      this.inflight.add(run);
+    }
+  }
+
+  private async deliverPersistent(row: typeof webhookOutbox.$inferSelect): Promise<void> {
+    const where = and(eq(webhookOutbox.webhookId, row.webhookId), eq(webhookOutbox.eventId, row.eventId));
+    const messageId = (JSON.parse(row.body) as EventPayload).data.messageId;
+    while (!this.stopped) {
+      const wait = row.nextAt - this.now().getTime();
+      if (wait > 0) await this.sleep(wait);
+      if (this.stopped || !this.deps.db.select({ id: webhookOutbox.eventId }).from(webhookOutbox).where(where).get()) return;
+      const hook = this.deps.webhooks().find((entry) => entry.id === row.webhookId);
+      if (!hook || !hook.enabled || !hook.events.includes('email.sent')) {
+        this.deps.db.delete(webhookOutbox).where(where).run();
+        return;
+      }
+      const secret = await this.deps.secrets.get(hook.secretKey).catch(() => null);
+      const result = secret ? await this.attempt(hook, secret, row.body, 'email.sent', messageId) :
+        { ok: false, error: 'segreto non configurato' };
+      if (this.stopped) return;
+      this.record(hook.id, result);
+      if (result.ok) {
+        this.deps.db.delete(webhookOutbox).where(where).run();
+        return;
+      }
+      row.nextAt = this.now().getTime() + (RETRY_DELAYS_MS[row.attempt] ?? 15 * 60_000);
+      row.attempt++;
+      this.deps.db.update(webhookOutbox).set({ nextAt: row.nextAt, attempt: row.attempt }).where(where).run();
+    }
   }
 
   /** Starts the deliveries of an event and returns at once. */
   dispatch(event: EventPayload): void {
     if (this.stopped) return;
+    if (event.type === 'email.sent') { this.resumeOutbox(event.id); return; }
     for (const hook of this.deps.webhooks()) {
       if (!hook.enabled || !hook.events.includes(event.type)) continue;
       const run = this.deliver(hook.id, event)
@@ -167,7 +238,7 @@ export class WebhookDispatcher {
     if (!this.stopped && last) this.record(webhookId, last);
   }
 
-  private async attempt(hook: WebhookConfig, secret: string, body: string, type: string): Promise<DeliveryResult> {
+  private async attempt(hook: WebhookConfig, secret: string, body: string, type: string, messageId?: string): Promise<DeliveryResult> {
     const controller = new AbortController();
     this.controllers.add(controller);
     let timedOut = false;
@@ -183,6 +254,7 @@ export class WebhookDispatcher {
           'User-Agent': 'hermes-sender',
           'X-LeadOutreach-Event': type,
           [SIGNATURE_HEADER]: sign(secret, body),
+          ...(messageId ? { 'Idempotency-Key': messageId } : {}),
         },
         body,
         signal: controller.signal,

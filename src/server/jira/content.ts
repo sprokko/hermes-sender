@@ -2,6 +2,7 @@ import type { SpaceConfig, TemplateKind } from '../../shared/schemas.js';
 import type { Lead } from './leads.js';
 import type { JiraClient } from './client.js';
 import { isSentEmail, readActivity } from './activity.js';
+import { appendOptOut } from '../templates/render.js';
 import { resolveSignature } from '../mail/signature.js';
 
 /** Fail closed: unsupported rich content must be corrected in Jira, never silently dropped. */
@@ -61,6 +62,6 @@ export async function prepareJiraContent(client: JiraClient, cfg: SpaceConfig, l
   };
   let text = body;
   if (signature.text.trim() && !containsBlock(text, signature.text)) text += `\n\n${signature.text}`;
-  if (!containsBlock(text, cfg.jiraContent.optOutLine)) text += `\n\n${cfg.jiraContent.optOutLine}`;
+  text = appendOptOut(text, cfg.jiraContent.optOutLine);
   return { subject, text, ...(inReplyTo ? { inReplyTo, references: lead.threadIds } : {}) };
 }

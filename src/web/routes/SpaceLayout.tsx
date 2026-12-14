@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { api, type ConversationFilter } from '../api';
 import { Chip, Count } from '../components/Badges';
 import { leaseView } from '../components/lease';
@@ -7,10 +8,11 @@ import { Link, path } from '../router';
 import { useAsync } from '../useAsync';
 import { Conversations } from './Conversations';
 import { Health } from './Health';
-import { Leads } from './Leads';
 import { Queue } from './Queue';
 import { Settings } from './Settings';
 import { Templates } from './Templates';
+
+const Leads = lazy(() => import('./Leads').then((module) => ({ default: module.Leads })));
 
 export const SECTIONS = [
   { id: 'conversazioni', label: 'Conversazioni' },
@@ -107,7 +109,7 @@ export function SpaceLayout({ spaceKey, section, issueKey, filter }: Props) {
       )}
 
       {section === 'conversazioni' && <Conversations spaceKey={spaceKey} filter={filter} issueKey={issueKey} onChanged={refresh} />}
-      {section === 'lead' && <Leads spaceKey={spaceKey} />}
+      {section === 'lead' && <Suspense fallback={<p className="muted">Caricamento lead…</p>}><Leads spaceKey={spaceKey} /></Suspense>}
       {section === 'coda' && <Queue spaceKey={spaceKey} />}
       {section === 'template' && <Templates spaceKey={spaceKey} />}
       {section === 'salute' && <Health spaceKey={spaceKey} />}

@@ -50,6 +50,7 @@ const applyBody = z.strictObject({
   defaultLanguage: z.string().regex(/^[a-z]{2}$/),
   offer: z.string().optional(),
   skipRoleAddresses: z.boolean().optional(),
+  preparationMode: z.enum(['ai', 'jira']).optional(),
   fieldMap: mappingBody,
 });
 
@@ -167,6 +168,7 @@ export const setupRoutes =
         defaultLanguage: body.defaultLanguage,
         offer: body.offer ?? existing?.offer ?? '',
         skipRoleAddresses: body.skipRoleAddresses ?? existing?.skipRoleAddresses ?? true,
+        preparationMode: body.preparationMode ?? existing?.preparationMode ?? 'ai',
         fieldMap,
       });
       await writeSpaceConfig(client, key, config);

@@ -561,29 +561,45 @@ describe('launcher end-to-end flows', () => {
     expect(health.version).toBe('0.1.0');
   });
 
-  it('rolls back to previous version and marks failed release as rejected when health check fails', async () => {
+  it('rolls back from the 1.4.1 migration to 1.4.0 and marks failed release as rejected when health check fails', async () => {
     const rootDir = makeTempDir('home-rb-');
     const dataDir = makeTempDir('data-rb-');
     const assertPreserved = seedInstalledData(dataDir);
+    const oldDb = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'));
+    oldDb.exec(`
+      DROP TABLE webhook_outbox;
+      DROP TABLE webhook_email_events;
+      ALTER TABLE leads_cache DROP COLUMN jira_excerpt;
+      ALTER TABLE queue DROP COLUMN retry_at;
+      ALTER TABLE send_log DROP COLUMN subject;
+      DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations);
+    `);
+    oldDb.close();
+    const migration = readFileSync(new URL('../../drizzle/0007_empty_madame_web.sql', import.meta.url), 'utf8');
+    const changed = join(dataDir, 'upgrade-verified');
     const zipOutDir = makeTempDir('zips-rb-');
     const port = await getFreePort();
     const api = await startFakeReleaseServer();
 
-    installVersionDir(rootDir, '0.3.0');
-    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.3.0', previous: null, rejected: [] }));
+    installVersionDir(rootDir, '1.4.0');
+    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '1.4.0', previous: null, rejected: [] }));
 
-    const badPkg = buildPackageZip(zipOutDir, '1.4.0', { healthy: false, serverScript: `
+    const badPkg = buildPackageZip(zipOutDir, '1.4.1', { healthy: false, serverScript: `
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 const db = new DatabaseSync(join(process.env.HERMES_SENDER_DATA_DIR, 'hermes-sender.sqlite'));
-db.exec('DELETE FROM send_log; DELETE FROM leads_cache; CREATE TABLE failed_migration(x TEXT)');
+db.exec(${JSON.stringify(migration)});
+const row = db.prepare('SELECT message_id, subject FROM send_log').get();
+if (row?.message_id === '<sent@example.test>' && row.subject === null) writeFileSync(${JSON.stringify(changed)}, 'migrated');
+db.exec('DELETE FROM send_log; DELETE FROM leads_cache');
 db.close();
 process.exit(1);
 ` });
     const badZipUrl = api.addAsset(badPkg.zipName, readFileSync(badPkg.zipPath));
     const badShaUrl = api.addAsset(badPkg.shaName, badPkg.sha256Content);
     api.setRelease({
-      tag_name: 'v1.4.0',
+      tag_name: 'v1.4.1',
       assets: [
         { name: badPkg.zipName, browser_download_url: badZipUrl },
         { name: badPkg.shaName, browser_download_url: badShaUrl },
@@ -610,37 +626,38 @@ process.exit(1);
     await launcher.start();
     const result = await launcher.checkForUpdates();
     expect(result.outcome).toBe('rolled-back');
-    assertPreserved();
+    expect(readFileSync(changed, 'utf8')).toBe('migrated');
     const restoredDb = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'), { readOnly: true });
-    expect(restoredDb.prepare("SELECT name FROM sqlite_master WHERE name = 'failed_migration'").get()).toBeUndefined();
+    expect(restoredDb.prepare("SELECT name FROM sqlite_master WHERE name = 'webhook_outbox'").get()).toBeUndefined();
     restoredDb.close();
+    assertPreserved();
 
-    // Back to 0.3.0 and 1.4.0 is rejected
+    // Back to 1.4.0 and 1.4.1 is rejected
     expect(readCurrentState(rootDir)).toEqual({
-      current: '0.3.0',
+      current: '1.4.0',
       previous: null,
-      rejected: ['1.4.0'],
+      rejected: ['1.4.1'],
     });
     const status = readUpdateStatus(rootDir);
     expect(status?.state).toBe('error');
-    expect(status?.current).toBe('0.3.0');
-    expect(status?.rejected).toEqual(['1.4.0']);
-    expect(status?.error).toBe('la versione 1.4.0 non è partita: tornati alla 0.3.0');
+    expect(status?.current).toBe('1.4.0');
+    expect(status?.rejected).toEqual(['1.4.1']);
+    expect(status?.error).toBe('la versione 1.4.1 non è partita: tornati alla 1.4.0');
 
-    // Restored 0.3.0 is healthy again
+    // Restored 1.4.0 is healthy again
     const health = (await (await fetch(`http://127.0.0.1:${port}/api/health`)).json()) as { version: string };
-    expect(health.version).toBe('0.3.0');
+    expect(health.version).toBe('1.4.0');
 
     // A second check against the same rejected release skips it
     const secondCheck = await launcher.checkForUpdates();
     expect(secondCheck.outcome).toBe('rejected');
 
-    // A newer release 1.4.1 is installed despite 1.4.0 being rejected
-    const goodPkg = buildPackageZip(zipOutDir, '1.4.1', { healthy: true });
+    // A newer release 1.4.2 is installed despite 1.4.1 being rejected
+    const goodPkg = buildPackageZip(zipOutDir, '1.4.2', { healthy: true });
     const goodZipUrl = api.addAsset(goodPkg.zipName, readFileSync(goodPkg.zipPath));
     const goodShaUrl = api.addAsset(goodPkg.shaName, goodPkg.sha256Content);
     api.setRelease({
-      tag_name: 'v1.4.1',
+      tag_name: 'v1.4.2',
       assets: [
         { name: goodPkg.zipName, browser_download_url: goodZipUrl },
         { name: goodPkg.shaName, browser_download_url: goodShaUrl },
@@ -650,9 +667,9 @@ process.exit(1);
     const thirdCheck = await launcher.checkForUpdates();
     expect(thirdCheck.outcome).toBe('updated');
     expect(readCurrentState(rootDir)).toEqual({
-      current: '1.4.1',
-      previous: '0.3.0',
-      rejected: ['1.4.0'],
+      current: '1.4.2',
+      previous: '1.4.0',
+      rejected: ['1.4.1'],
     });
   });
 

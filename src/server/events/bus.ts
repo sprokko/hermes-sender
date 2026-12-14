@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { events, leadsCache } from '../db/schema.js';
 import { appBaseUrl } from '../port.js';
@@ -11,12 +11,18 @@ const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 
 /**
- * What an event may carry besides its identifiers: the new status and the mailbox id. Nothing else is ever
- * kept (no email text, subject, draft, address): `emit` drops every other key.
+ * Standard events carry status and mailbox. The opt-in email.sent webhook also carries delivery metadata
+ * without the message body. Its payload is omitted from the MCP feed.
  */
 export interface EventData {
   status?: string;
   mailbox?: string;
+  messageId?: string;
+  recipient?: string;
+  kind?: string;
+  subject?: string;
+  jiraUrl?: string;
+  sentAt?: string;
 }
 
 export interface AppEvent {
@@ -51,6 +57,7 @@ function appUrlOf(e: AppEvent): string {
 
 export interface EventBusOptions {
   now?: () => Date;
+  persist?: (event: EventPayload) => void;
 }
 
 /** Saves every event in SQLite (feed of `get_updates`) and hands it to the subscribers (the webhook dispatcher). */
@@ -60,7 +67,7 @@ export class EventBus implements EventSink {
 
   constructor(
     private readonly db: Db,
-    options: EventBusOptions = {},
+    private readonly options: EventBusOptions = {},
   ) {
     this.now = options.now ?? (() => new Date());
   }
@@ -74,6 +81,10 @@ export class EventBus implements EventSink {
     const data: EventPayload['data'] = {
       ...(typeof e.data?.status === 'string' ? { status: e.data.status } : {}),
       ...(typeof e.data?.mailbox === 'string' ? { mailbox: e.data.mailbox } : {}),
+      ...(e.type === 'email.sent' && e.data ? {
+        messageId: e.data.messageId, recipient: e.data.recipient, kind: e.data.kind,
+        subject: e.data.subject, jiraUrl: e.data.jiraUrl, sentAt: e.data.sentAt,
+      } : {}),
       appUrl: appUrlOf(e),
     };
     const at = this.now().toISOString();
@@ -83,6 +94,7 @@ export class EventBus implements EventSink {
       .returning({ id: events.id })
       .get();
     const payload: EventPayload = { id: row.id, type: e.type, at, spaceKey: e.spaceKey ?? null, issueKey: e.issueKey ?? null, data };
+    this.options.persist?.(payload);
     for (const listener of this.listeners) {
       try {
         listener(payload);
@@ -102,7 +114,7 @@ export function listEventsSince(db: Db, since: string, opts: { spaceKey?: string
   const rows = db
     .select()
     .from(events)
-    .where(and(gt(events.at, new Date(ms).toISOString()), opts.spaceKey ? eq(events.spaceKey, opts.spaceKey) : undefined))
+    .where(and(ne(events.type, 'email.sent'), gt(events.at, new Date(ms).toISOString()), opts.spaceKey ? eq(events.spaceKey, opts.spaceKey) : undefined))
     .orderBy(asc(events.id))
     .limit(limit)
     .all();

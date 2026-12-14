@@ -57,6 +57,19 @@ function MailboxCard({ mailbox: m, ofSpace, onChanged }: { mailbox: MailboxHealt
     }
   }
 
+  async function recheck() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.recheckMailbox(m.address);
+      onChanged();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function unblock() {
     setBusy(true);
     setError(null);
@@ -134,6 +147,7 @@ function MailboxCard({ mailbox: m, ofSpace, onChanged }: { mailbox: MailboxHealt
           <button className={`btn ${m.paused ? 'btn-primary' : ''}`} disabled={busy} onClick={() => void togglePause()}>
             {m.paused ? 'Riprendi gli invii della casella' : 'Metti in pausa la casella'}
           </button>
+          <button className="btn" disabled={busy} onClick={() => void recheck()}>Ripeti il controllo</button>
           {m.blocked && <button className="btn" disabled={busy} onClick={() => setAsking(true)}>Riattiva a mano</button>}
         </div>
       </div>

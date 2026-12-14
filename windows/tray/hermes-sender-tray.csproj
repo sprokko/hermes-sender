@@ -13,7 +13,7 @@
     <Product>hermes sender</Product>
     <Title>hermes sender</Title>
     <Description>hermes sender</Description>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
     <InformationalVersion>$(Version)</InformationalVersion>

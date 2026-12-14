@@ -1,5 +1,14 @@
 # Changelog di hermes sender
 
+## 1.4.1
+
+- Tabella Lead con previsione a 14 giorni, riordino, pause e riprogrammazioni condivise tramite Jira. Invio manuale con conferma e prova recapitata alla casella mittente.
+- Controllo IMAP prima dei follow-up, anteprime dai testi Jira e transizioni del workflow configurabili per progetto.
+- Registro invii con filtri ed esportazione CSV. Il webhook facoltativo `email.sent` parte dopo l’accettazione SMTP. I tentativi rimasti in sospeso riprendono al riavvio.
+- Per Make o Google Sheets, usare `data.messageId` (anche nell’header `Idempotency-Key`) come chiave univoca per cercare e aggiornare la stessa riga. I retry mantengono lo stesso identificativo e payload.
+- Il wizard salva la modalità Jira quando si prosegue senza IA. Salute casella mostra gli IPv4 verificati per il server SMTP e consente di ripetere il controllo.
+- Migrazione SQLite additiva. Per applicare la programmazione condivisa, il PC titolare degli invii deve usare la 1.4.1.
+
 ## 1.4.0 — prima release stabile ufficiale, in preparazione
 
 ### Novità

@@ -93,6 +93,8 @@ export const spaceConfigSchema = z.object({
   defaultLanguage: z.string().regex(/^[a-z]{2}$/),
   autoMode: z.boolean().default(false),
   preparationMode: z.enum(['ai', 'jira']).default('ai'),
+  optOutFooter: z.string().trim().min(1).max(2000).optional(),
+  workflowTransitions: z.partialRecord(z.enum(STATUS_OPTIONS), z.string().regex(/^\d+$/)).optional(),
   jiraContent: jiraContentSchema.default(() => jiraContentSchema.parse({})),
   /**
    * Lets an external AI (MCP) approve drafts of this space. Off by default: approving sends the email, so it
@@ -144,6 +146,7 @@ export type Template = z.infer<typeof templateSchema>;
 
 export const EVENT_TYPES = [
   'draft.created',
+  'email.sent',
   'conversation.needs_attention',
   'conversation.concluded',
   'lead.unsubscribed',

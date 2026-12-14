@@ -5,6 +5,7 @@ import { draftRoutes } from './drafts.js';
 import { installErrorHandler } from './errors.js';
 import { leadRoutes } from './leads.js';
 import { healthRoutes } from './health.js';
+import { sendLogRoutes } from './send-log.js';
 import { queueRoutes } from './queue.js';
 import { settingsRoutes } from './settings.js';
 import { setupRoutes } from './setup.js';
@@ -23,6 +24,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
     leadRoutes,
     draftRoutes,
     queueRoutes,
+    sendLogRoutes,
     templateRoutes,
     healthRoutes,
     settingsRoutes,

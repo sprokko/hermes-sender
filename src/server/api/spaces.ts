@@ -1,3 +1,8 @@
+import { and, eq, sql } from 'drizzle-orm';
+import { leadsCache } from '../db/schema.js';
+import { parseLead } from '../jira/leads.js';
+import { prepareJiraContent } from '../jira/content.js';
+import { resolveSignature } from '../mail/signature.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { JiraError } from '../jira/client.js';
@@ -19,6 +24,8 @@ const configPatch = z.strictObject({
   autoMode: z.boolean().optional(),
   preparationMode: spaceConfigSchema.shape.preparationMode.optional(),
   jiraContent: jiraContentSchema.optional(),
+  optOutFooter: spaceConfigSchema.shape.optOutFooter.nullable(),
+  workflowTransitions: spaceConfigSchema.shape.workflowTransitions,
   allowExternalApproval: z.boolean().optional(),
   skipRoleAddresses: z.boolean().optional(),
   offer: z.string().optional(),
@@ -41,13 +48,6 @@ const configPatch = z.strictObject({
 
 const signaturePreviewBody = z.strictObject({ html: z.string().max(10000) });
 const emailPreviewBody = z.strictObject({ signatureHtml: z.string().max(10000), style: emailStyleSchema });
-
-/** Fixed Italian sample of an email body, shown in the preview of the email look. */
-const PREVIEW_BODY = [
-  'Buongiorno,',
-  'mi chiamo Mario Rossi e le scrivo perché crediamo che la nostra proposta possa interessare alla sua azienda.',
-  'Se le fa piacere, possiamo fissare una breve chiamata nei prossimi giorni.',
-].join('\n\n');
 
 /** Optional target of the hand-over; without it the lease is simply released for any PC to take. */
 const releaseBody = z.strictObject({ toMachineId: z.string().min(1).optional(), toMachineName: z.string().optional() });
@@ -113,6 +113,7 @@ export const spaceRoutes =
       const next = checkedConfig.parse({
         ...current,
         ...defined(top),
+        ...(top.optOutFooter === null ? { optOutFooter: undefined } : {}),
         // Stored sanitized: whatever the client sends, the Jira property only ever holds the allowlisted markup.
         ...(top.signatureHtml !== undefined ? { signatureHtml: sanitizeSignatureHtml(top.signatureHtml) } : {}),
         spaceKey: key,
@@ -146,14 +147,26 @@ export const spaceRoutes =
     app.post('/spaces/:key/email/preview', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
       const { signatureHtml, style } = parse(emailPreviewBody, req.body);
-      const cfg = await requireConfig(deps.jira(), key);
-      const clean = sanitizeSignatureHtml(signatureHtml);
-      const sigText = clean !== '' ? signatureToText(clean) : '';
-      const signature = sigText !== '' ? { text: sigText, html: clean } : { text: cfg.company, html: '' };
-      const text = appendOptOut(`${PREVIEW_BODY}
-
-${signature.text}`, BUILTIN_OPT_OUT.it!);
-      return { html: renderEmailHtml(text, { ...(signature.html ? { signature } : {}), style }), text };
+      const client = deps.jira();
+      const cfg = await requireConfig(client, key);
+      const sender = deps.settings.load().mailboxes.find((entry) => entry.address.toLowerCase() === cfg.mailbox.toLowerCase());
+      const edited = { ...cfg, signatureHtml: sanitizeSignatureHtml(signatureHtml), emailStyle: style };
+      const signature = resolveSignature(edited, sender?.displayName ?? '');
+      let text = appendOptOut(`Buongiorno,\n\n${signature.text}`, cfg.optOutFooter ?? BUILTIN_OPT_OUT.it!);
+      let subject: string | undefined;
+      if (cfg.preparationMode === 'jira') {
+        const sample = deps.db.select().from(leadsCache).where(and(eq(leadsCache.spaceKey, key), eq(leadsCache.outreachStatus, 'da contattare'), sql`json_extract(${leadsCache.jiraExcerpt}, '$.first') IS NOT NULL`)).get();
+        if (!sample) throw new HttpError(409, 'jira-preview-unavailable', 'Nessun primo contatto con testo Jira disponibile per l’anteprima');
+        const issue = await client.getIssue(sample.issueKey, Object.values(cfg.fieldMap));
+        const lead = parseLead(key, issue.key, issue.fields, cfg);
+        if (!lead) throw new HttpError(409, 'jira-preview-unavailable', 'Lead Jira non disponibile');
+        try {
+          ({ text, subject } = await prepareJiraContent(client, edited, lead, 'first', sender?.displayName ?? ''));
+        } catch (error) {
+          throw new HttpError(409, 'jira-preview-unavailable', error instanceof Error ? error.message : 'Anteprima non disponibile');
+        }
+      }
+      return { html: renderEmailHtml(text, { ...(signature.html ? { signature: { text: signature.text, html: signature.html } } : {}), style }), text, subject };
     });
 
     app.post('/spaces/:key/lease/take', async (req) => {

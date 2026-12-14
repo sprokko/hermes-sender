@@ -26,6 +26,7 @@ interface Props {
 export function Setup({ step: initial = 1 }: Props) {
   const settings = useAsync(() => api.settings(), []);
   const [step, setStep] = useState(Math.min(Math.max(initial, 1), STEPS.length));
+  const [jiraMode, setJiraMode] = useState(() => localStorage.getItem('hermes.setup.jira-mode') === 'true');
   const [choices, setChoices] = useState<Record<string, SpaceChoice>>({});
 
   const jiraOk = settings.data?.jira?.credentialsStored === true;
@@ -58,11 +59,16 @@ export function Setup({ step: initial = 1 }: Props) {
         {(s) => (
           <>
             {step === 1 && <StepJira settings={s} onSaved={() => { settings.reload(); go(2); }} />}
-            {step === 2 && <StepAi settings={s} onSaved={() => { settings.reload(); go(3); }} onBack={() => go(1)} />}
+            {step === 2 && <StepAi settings={s} onSaved={(skip) => {
+              localStorage.setItem('hermes.setup.jira-mode', String(skip));
+              setJiraMode(skip);
+              settings.reload();
+              go(3);
+            }} onBack={() => go(1)} />}
             {step === 3 && <StepMailboxes settings={s} onChanged={settings.reload} onNext={() => go(4)} onBack={() => go(2)} />}
             {step === 4 && <StepSpaces settings={s} choices={choices} setChoices={setChoices} onNext={() => go(5)} onBack={() => go(3)} />}
             {step === 5 && <StepPlan choices={choices} onNext={() => go(6)} onBack={() => go(4)} />}
-            {step === 6 && <StepMapping choices={choices} onBack={() => go(5)} />}
+            {step === 6 && <StepMapping choices={choices} jiraMode={jiraMode} onBack={() => go(5)} />}
           </>
         )}
       </Loaded>
@@ -149,7 +155,7 @@ function StepJira({ settings, onSaved }: { settings: LocalSettingsView; onSaved:
 
 // ---------------------------------------------------------------------------------------------- 2. AI
 
-function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; onSaved: () => void; onBack: () => void }) {
+function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; onSaved: (skip: boolean) => void; onBack: () => void }) {
   const [provider, setProvider] = useState<'claude' | 'codex'>(settings.ai.provider);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<Awaited<ReturnType<typeof api.setup.aiTest>> | null>(null);
@@ -171,7 +177,7 @@ function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; on
     setError(null);
     try {
       await api.setAi(provider);
-      onSaved();
+      onSaved(false);
     } catch (err) {
       setError(err);
     } finally {
@@ -187,7 +193,7 @@ function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; on
         <>
           <button className="btn" onClick={onBack}>Indietro</button>
           <button className="btn" disabled={busy} onClick={() => void check()}>Verifica il comando</button>
-          <button className="btn" disabled={busy} onClick={onSaved}>Continua senza IA (testi Jira)</button>
+          <button className="btn" disabled={busy} onClick={() => onSaved(true)}>Continua senza IA (testi Jira)</button>
           <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>Salva e continua</button>
         </>
       }
@@ -435,7 +441,7 @@ const GUESS: Record<string, RegExp> = {
   company: /azienda|company|ragione/i, language: /lingua|language/i, country: /paese|country|nazione/i, source: /provenienza|source|fonte/i,
 };
 
-function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>; onBack: () => void }) {
+function StepMapping({ choices, jiraMode, onBack }: { choices: Record<string, SpaceChoice>; jiraMode: boolean; onBack: () => void }) {
   const keys = useMemo(() => Object.entries(choices).filter(([, c]) => c.enabled).map(([k]) => k), [choices]);
   const fields = useAsync(async () => Object.fromEntries(await Promise.all(keys.map(async (k) => {
     const [list, config] = await Promise.all([api.setup.fields(k), api.config(k).catch((err: unknown) => {
@@ -472,7 +478,7 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
       const c = choices[k]!;
       const map = Object.fromEntries(MAP_FIELDS.map((m) => [m.key, maps[k]?.[m.key]]).filter(([, v]) => v)) as unknown as FieldMapping;
       try {
-        const res = await api.setup.apply(k, { confirm: true, company: c.company.trim(), mailbox: c.mailbox, defaultLanguage: c.language, fieldMap: map });
+        const res = await api.setup.apply(k, { confirm: true, company: c.company.trim(), mailbox: c.mailbox, defaultLanguage: c.language, ...(jiraMode ? { preparationMode: 'jira' as const } : {}), fieldMap: map });
         results[k] = { ok: true, text: 'Spazio pronto.', manual: res.manualSteps };
       } catch (err) {
         results[k] = { ok: false, text: errorText(err) };

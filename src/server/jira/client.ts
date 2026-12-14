@@ -223,6 +223,19 @@ export class JiraClient {
     return `/rest/api/3/issue/${encodeURIComponent(issueKey)}/properties/${encodeURIComponent(propKey)}`;
   }
 
+  issueUrl(issueKey: string): string {
+    return `${this.baseUrl}/browse/${encodeURIComponent(issueKey)}`;
+  }
+
+  async availableTransitions(issueKey: string): Promise<{ id: string }[]> {
+    const result = await this.json<{ transitions: { id: string }[] }>('GET', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`);
+    return result.transitions;
+  }
+
+  async transitionIssue(issueKey: string, id: string): Promise<void> {
+    await this.request('POST', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`, { body: { transition: { id } } });
+  }
+
   async getProperty<T>(issueKey: string, propKey: string): Promise<T | null> {
     const res = await this.request('GET', this.propertyPath(issueKey, propKey), { allow404: true });
     if (res.status === 404) return null;

@@ -6,6 +6,7 @@ import { Notice } from '../components/Notice';
 import { useSpaces } from '../components/spaces';
 import { errorText, fmtDateTime, KIND_LABEL, leadName } from '../format';
 import { Link, path } from '../router';
+import { SendForecast } from '../components/SendForecast';
 import { useAsync } from '../useAsync';
 
 export function Queue({ spaceKey }: { spaceKey: string }) {
@@ -56,6 +57,7 @@ export function Queue({ spaceKey }: { spaceKey: string }) {
                 </Notice>
               )}
               {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
+              {q.days && <SendForecast days={q.days} />}
               <section className="panel" aria-label="Coda di invio">
                 {q.items.length === 0 ? (
                   <div className="empty"><h3>La coda è vuota</h3><p>Quando ci sono lead da contattare, follow-up o risposte approvate compaiono qui con l’orario previsto.</p></div>
@@ -68,14 +70,14 @@ export function Queue({ spaceKey }: { spaceKey: string }) {
                       <tbody>
                         {q.items.map((i) => (
                           <tr key={i.id}>
-                            <td className="nowrap">{fmtDateTime(i.dueAt)}</td>
+                            <td className="nowrap">{i.suspended || i.sendPaused ? '—' : fmtDateTime(i.scheduledAt ?? i.dueAt)}</td>
                             <td>{KIND_LABEL[i.kind] ?? i.kind}</td>
                             <td>
                               <strong>{i.company ?? leadName({ firstName: i.name, lastName: null, email: i.email })}</strong>
                               <span className="muted small" style={{ display: 'block' }}>{i.name ? `${i.name} · ` : ''}{i.email ?? i.issueKey}</span>
                             </td>
                             <td className="mono small">{i.mailbox ?? '—'}</td>
-                            <td>{i.state === 'claimed' ? <Chip tone="info">In invio</Chip> : <Chip plain>In attesa</Chip>}</td>
+                            <td>{i.state === 'claimed' ? <Chip tone="info">In invio</Chip> : i.suspended ? <Chip tone="warn" plain>Lead sospeso</Chip> : i.sendPaused ? <Chip tone="warn" plain>In pausa</Chip> : <Chip plain>In attesa</Chip>}</td>
                           </tr>
                         ))}
                       </tbody>

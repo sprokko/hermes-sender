@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { MemorySecretStore } from '../../../src/server/config/secrets.js';
 import { openDb } from '../../../src/server/db/index.js';
-import { webhookStatus } from '../../../src/server/db/schema.js';
+import { webhookOutbox, webhookStatus } from '../../../src/server/db/schema.js';
 import { EventBus, listEventsSince } from '../../../src/server/events/bus.js';
 import { readWebhookStatus, WebhookDispatcher, type WebhookConfig } from '../../../src/server/events/webhooks.js';
 import { fakeFetch, FakeTimer, hook } from './helpers.js';
@@ -31,6 +31,41 @@ async function setup(opts: { hooks?: WebhookConfig[]; statuses?: number[]; secre
 }
 
 describe('WebhookDispatcher', () => {
+  it('resumes email.sent after a restart with the same Message-ID and stops after acceptance', async () => {
+    const { db, secrets } = await setup();
+    const hooks = [hook({ events: ['email.sent'] })];
+    let clock = Date.parse('2026-12-07T10:00:00Z');
+    const before = fakeFetch([503]);
+    const timer = new FakeTimer();
+    const config = { db, webhooks: () => hooks, secrets, now: () => new Date(clock) };
+    const first = new WebhookDispatcher({ ...config, fetch: before.fn, timer });
+    const bus = new EventBus(db, { persist: (event) => first.persist(event) });
+    bus.subscribe((event) => first.dispatch(event));
+    bus.emit({ type: 'email.sent', spaceKey: 'LO', issueKey: 'LO-1', data: {
+      messageId: '<one@example.test>', mailbox: 'sender@example.test', recipient: 'lead@example.test', subject: 'Actual subject',
+    } });
+    await timer.settle();
+    expect(db.select().from(webhookOutbox).get()).toMatchObject({ attempt: 1, nextAt: clock + 1_000 });
+    expect(before.calls[0]?.headers['Idempotency-Key']).toBe('<one@example.test>');
+    expect(listEventsSince(db, '2026-01-01T00:00:00Z')).toHaveLength(0);
+    first.stop();
+    await first.idle();
+
+    clock += 1_000;
+    const after = fakeFetch([200]);
+    const second = new WebhookDispatcher({ ...config, fetch: after.fn, timer });
+    second.start();
+    await second.idle();
+    expect(after.calls[0]?.body).toBe(before.calls[0]?.body);
+    expect(after.calls[0]?.headers['Idempotency-Key']).toBe('<one@example.test>');
+    expect(db.select().from(webhookOutbox).all()).toHaveLength(0);
+    second.start();
+    await second.idle();
+    expect(after.calls).toHaveLength(1);
+    second.stop();
+    db.$client.close();
+  });
+
   it('posts draft.created with a signature the receiver can verify, and no draft text', async () => {
     const { bus, timer, f } = await setup();
     // A careless caller that tries to leak the draft: only identifiers and the status may be kept.

@@ -87,7 +87,11 @@ export class HealthService {
       status: smtp,
       detail: smtp === 'ok' ? 'SMTP login ok' : smtp === 'fail' ? 'SMTP login rejected' : 'SMTP connection could not be verified',
     };
-    const all: Check[] = [...dns, smtpCheck, ...bl];
+    const ipCheck: Check = {
+      check: 'smtp-ips', status: ips.kind === 'ok' && ips.value.length ? 'ok' : 'unknown',
+      detail: ips.kind === 'ok' && ips.value.length ? ips.value.join(', ') : 'Nessun indirizzo IPv4 verificato',
+    };
+    const all: Check[] = [...dns, smtpCheck, ipCheck, ...bl];
     for (const c of all) this.store(mailbox.address, domain, c.check, c.status, c.detail);
     this.observe(mailbox.address);
     return all;

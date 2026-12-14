@@ -2,7 +2,7 @@ import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
-import { deferStreaks, leadsCache, sendLog } from '../db/schema.js';
+import { deferStreaks, inboundLog, leadsCache, queue, sendLog } from '../db/schema.js';
 import type { DnsResolver } from '../health/dns-checks.js';
 import { checkRecipient } from '../health/recipient.js';
 import type { HealthService } from '../health/service.js';
@@ -12,6 +12,8 @@ import { matchesContactFilter, parseLead, readThreadIds, setLeadStatus, type Lea
 import { readExclusions as readExclusionsDefault, type Exclusion } from '../jira/space-config.js';
 import { emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
+import { renderPreview } from '../mail/preview.js';
+import { readSchedule, type ScheduleControls } from './controls.js';
 import { composeEmail } from '../mail/compose.js';
 import { JiraContentError, prepareJiraContent } from '../jira/content.js';
 import { resolveSignature } from '../mail/signature.js';
@@ -19,8 +21,8 @@ import type { ImapMailbox } from '../mail/imap.js';
 import type { SmtpSender } from '../mail/smtp.js';
 import { resolveLanguage } from '../templates/language.js';
 import type { Template, TemplateKind } from '../../shared/schemas.js';
-import { appendOptOut, BUILTIN_OPT_OUT, renderTemplate, type Sender } from '../templates/render.js';
-import { pickTemplate, templateUsage } from '../templates/rotation.js';
+import { type Sender } from '../templates/render.js';
+import { outreachFooter, renderOutreachTemplate } from '../templates/outreach-content.js';
 import type { TemplateStore } from '../templates/store.js';
 import { isInWindow, nextWindowStart, SCHEDULE_ZONE } from './calendar.js';
 import { planClose, planFollowUp } from './followups.js';
@@ -28,6 +30,8 @@ import type { LeaseManager } from './lease.js';
 import { canSendNow, dailyAllowance, ionosHourlyCap, randomGapSec } from './limits.js';
 import {
   EXPECTED_STATUS,
+  effectiveDue,
+  stepControl,
   dueItems,
   leadsFromCache,
   noDrafts,
@@ -102,6 +106,10 @@ export interface SendLoopDeps {
    */
   sendLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   /** True when the mailbox is paused in the shared configuration of any space that uses it. */
+  /** Checks the inbox and processes new responses before every follow-up. */
+  checkInbox?: (mailbox: string) => Promise<boolean>;
+  /** Persisted together with the local SMTP acceptance. */
+  emailSent?: (row: typeof sendLog.$inferSelect) => void;
   mailboxPaused?: (address: string) => boolean;
 }
 
@@ -117,7 +125,6 @@ interface Claimed {
   password: string;
   subject: string;
   text: string;
-  sentAt: string;
   logRowId: number;
 }
 
@@ -207,7 +214,7 @@ export async function finalizeSent(
     await logActivity(client, row.issueKey, {
       direction: 'out',
       at: row.sentAt,
-      subject: pending?.subject ?? '(oggetto non disponibile)',
+      subject: pending?.subject ?? row.subject ?? '(oggetto non disponibile)',
       body: pending?.text ?? '(testo non disponibile: registrazione ritardata)',
       messageId: row.messageId,
     });
@@ -308,7 +315,15 @@ export class SendLoop {
 
     await this.finalizePending(result, hasLease);
 
-    const items = dueItems(this.deps.db, [...this.spaces.keys()], now);
+    const controls = new Map<string, ScheduleControls>();
+    for (const spaceKey of this.spaces.keys()) {
+      try {
+        controls.set(spaceKey, await readSchedule(this.deps.client, spaceKey));
+      } catch {
+        result.warnings.push(`${spaceKey}: programmazione Jira non disponibile; invii rinviati`);
+      }
+    }
+    const items = dueItems(this.deps.db, [...controls.keys()], now, new Map([...controls.values()].flatMap((c) => [...c])));
     const byMailbox = new Map<string, QueueRow[]>();
     for (const item of items) {
       if (item.kind === 'close') {
@@ -344,7 +359,7 @@ export class SendLoop {
         // The gate is read again under the lock for every candidate: another loop may have sent meanwhile.
         const step = await lock(async () => {
           if (!this.gateOpen(mb, space.cfg, now)) return 'closed' as const;
-          return this.prepare(item, space.cfg, mb, now, result);
+          return this.prepare(item, space.cfg, mb, now, result, controls.get(item.spaceKey)!);
         });
         if (step === 'closed') {
           closed.add(item.spaceKey);
@@ -356,6 +371,91 @@ export class SendLoop {
       }
     }
     return result;
+  }
+
+  async sendNow(spaceKey: string, issueKey: string, kind: TemplateKind, confirmation: string, now: DateTime, test = false): Promise<TickResult> {
+    const result: TickResult = { sent: [], closed: [], skipped: [], warnings: [], finalized: [] };
+    const fail = (reason: string): TickResult => {
+      result.skipped.push({ spaceKey, issueKey, reason });
+      return result;
+    };
+    return (await this.exclusive(async () => {
+      const cfg = this.spaces.get(spaceKey)?.cfg;
+      const mb = cfg && this.deps.mailbox(cfg.mailbox);
+      if (!cfg || !mb || cfg.paused || cfg.mailboxPaused || this.deps.mailboxPaused?.(mb.settings.address) || this.deps.health.mailboxBlocked(mb.settings.address)) return fail('mailbox-blocked');
+      if (!(await this.leaseHeld(spaceKey, now))) return fail('lease-lost');
+      const lock = this.deps.sendLock ?? (<T>(fn: () => Promise<T>) => fn());
+      await lock(async () => {
+        if (!this.gateOpen(mb, cfg, now, true)) { fail('mailbox-limit'); return; }
+        const item = this.deps.db.select().from(queue).where(and(eq(queue.spaceKey, spaceKey), eq(queue.issueKey, issueKey), eq(queue.kind, kind), eq(queue.state, 'pending'))).get();
+        if (test) {
+          await this.deliverTest({ id: 0, spaceKey, issueKey, kind, dueAt: iso(now), retryAt: null, payload: null, state: 'pending' }, cfg, mb, now, confirmation, result);
+          return;
+        }
+        if (!item) { fail('not-queued'); return; }
+        const controls = await readSchedule(this.deps.client, spaceKey);
+        const claim = await this.prepare(item, cfg, mb, now, result, controls, confirmation);
+        if (typeof claim !== 'string') await this.deliver(claim, now, result);
+      });
+      return result;
+    })) ?? fail('busy');
+  }
+
+  private async deliverTest(item: QueueRow, cfg: SpaceConfig, mb: MailboxRuntime, now: DateTime, confirmation: string, result: TickResult): Promise<void> {
+    const lead = await this.readLead(item, cfg);
+    if (!lead) { this.skip(result, item, 'preview-unavailable'); return; }
+    const kind = item.kind as TemplateKind;
+    let subject: string;
+    let text: string;
+    if (cfg.preparationMode === 'jira') {
+      ({ subject, text } = await prepareJiraContent(this.deps.client, cfg, lead, kind, mb.settings.displayName));
+    } else {
+      const language = resolveLanguage(lead, cfg);
+      const templates = await this.deps.templates.list(cfg.spaceKey, language, kind);
+      const rendered = renderOutreachTemplate(this.deps.db, cfg, lead, language, templates, defaultSender(cfg, mb.settings));
+      if ('error' in rendered) { this.skip(result, item, rendered.error); return; }
+      const withFooter = await outreachFooter(cfg, language, rendered.text, () => this.deps.optOutLine?.(cfg.spaceKey, language) ?? Promise.resolve(null));
+      if (!withFooter) { this.skip(result, item, 'optout-missing'); return; }
+      subject = rendered.subject;
+      text = withFooter;
+    }
+    if (renderPreview(cfg, mb.settings.displayName, lead.email, subject, text).confirmation !== confirmation) {
+      this.skip(result, item, 'preview-changed'); return;
+    }
+    const to = mb.settings.address;
+    const excluded = await (this.deps.readExclusions ?? readExclusionsDefault)(this.deps.client, cfg.spaceKey);
+    if (excluded.some((entry) => entry.address.trim().toLowerCase() === to.toLowerCase())) {
+      this.skip(result, item, 'recipient-excluded'); return;
+    }
+    const signature = resolveSignature(cfg, mb.settings.displayName);
+    const testSubject = `[PROVA] ${subject}`;
+    const { raw, messageId } = await composeEmail({
+      from: { address: to, name: mb.settings.displayName }, to, subject: testSubject, text,
+      style: cfg.emailStyle, ...(signature.html ? { signature: { text: signature.text, html: signature.html } } : {}), unsubscribeSubject: UNSUBSCRIBE_SUBJECT,
+    });
+    const password = await mb.getPassword();
+    if (!(await this.leaseHeld(cfg.spaceKey, this.deps.clock?.() ?? now))) { this.skip(result, item, 'lease-lost'); return; }
+    const row = this.deps.db.insert(sendLog).values({
+      mailbox: to, spaceKey: cfg.spaceKey, issueKey: item.issueKey, recipient: to, messageId,
+      kind: 'test', subject: testSubject, sentAt: iso(now), result: 'claimed',
+    }).returning().get();
+    try {
+      await this.deps.smtp.send(mb.settings, password, raw, { from: to, to });
+    } catch (err) {
+      this.deps.db.update(sendLog).set({ result: 'failed' }).where(eq(sendLog.id, row.id)).run();
+      this.skip(result, item, `smtp-failed: ${smtpErrorText(err, password)}`);
+      return;
+    }
+    this.recordAcceptance(row.id, this.deps.clock?.() ?? now);
+    this.gaps.delete(to);
+    result.sent.push({ spaceKey: cfg.spaceKey, issueKey: item.issueKey, mailbox: to, kind: item.kind as QueueKind, messageId });
+  }
+
+  private recordAcceptance(id: number, at: DateTime): void {
+    this.deps.db.transaction((tx) => {
+      const row = tx.update(sendLog).set({ result: 'sent', sentAt: iso(at) }).where(eq(sendLog.id, id)).returning().get();
+      this.deps.emailSent?.(row);
+    });
   }
 
   /** Retries step 8 for emails already sent whose lead is still `invio in corso` in the cache. */
@@ -371,7 +471,7 @@ export class SendLoop {
       const row = db
         .select()
         .from(sendLog)
-        .where(and(eq(sendLog.issueKey, lead.issueKey), ne(sendLog.result, 'foreign')))
+        .where(and(eq(sendLog.issueKey, lead.issueKey), ne(sendLog.result, 'foreign'), ne(sendLog.kind, 'test')))
         .orderBy(desc(sendLog.id))
         .limit(1)
         .get();
@@ -408,8 +508,8 @@ export class SendLoop {
   }
 
   /** Window, daily allowance, hourly cap and the random gap since the last send of the mailbox. */
-  private gateOpen(mb: MailboxRuntime, cfg: SpaceConfig, now: DateTime): boolean {
-    if (!isInWindow(now, cfg.limits.windows)) return false;
+  private gateOpen(mb: MailboxRuntime, cfg: SpaceConfig, now: DateTime, manual = false): boolean {
+    if (!manual && !isInWindow(now, cfg.limits.windows)) return false;
     const dayStart = iso(now.setZone(SCHEDULE_ZONE).startOf('day'));
     const hourAgo = iso(now.minus({ hours: 1 }));
     // Anything older than both horizons cannot affect the day count, the hourly count or the gap.
@@ -492,6 +592,8 @@ export class SendLoop {
     mb: MailboxRuntime,
     now: DateTime,
     result: TickResult,
+    controls: ScheduleControls,
+    confirmation?: string,
   ): Promise<Outcome | Claimed> {
     const { db } = this.deps;
     const client = this.deps.client;
@@ -505,6 +607,17 @@ export class SendLoop {
       setItemState(db, item.id, 'cancelled');
       return this.skip(result, item, reason);
     };
+
+    const control = controls.get(item.issueKey);
+    const step = stepControl(item.kind, control);
+    if (control?.suspended || step?.paused) return this.skip(result, item, 'send-paused');
+    if (confirmation && item.retryAt && item.retryAt > iso(now)) return this.skip(result, item, 'retry-pending');
+
+    if ((kind === 'followup1' || kind === 'followup2') && this.deps.checkInbox) {
+      const checked = await this.deps.checkInbox(mb.settings.address).catch(() => false);
+      if (!checked) return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), 'imap-unavailable');
+      if (this.deps.health.mailboxBlocked(mb.settings.address)) return this.skip(result, item, 'mailbox-blocked');
+    }
 
     // Step 2: re-read the lead from Jira; a changed state means somebody else acted on it.
     let lead: Lead | null;
@@ -527,7 +640,20 @@ export class SendLoop {
     }
     if (kind !== 'reply' && lead.nextSendAt) {
       const due = DateTime.fromISO(lead.nextSendAt);
-      if (due.isValid && due > now) return defer(due, 'rescheduled-in-jira');
+      if (due.isValid && due > now) {
+        const overridden = step?.dueAt && step.basisAt === lead.nextSendAt;
+        const autoReply = (kind === 'followup1' || kind === 'followup2') && db.select({ id: inboundLog.id })
+          .from(inboundLog).where(and(eq(inboundLog.issueKey, lead.issueKey), eq(inboundLog.kind, 'autoreply'))).get();
+        if (autoReply || (!confirmation && !overridden)) return defer(due, 'rescheduled-in-jira');
+      }
+    }
+
+    if (kind !== 'reply') {
+      const previous = db.select({ id: sendLog.messageId }).from(sendLog).where(and(
+        eq(sendLog.issueKey, lead.issueKey), eq(sendLog.kind, kind),
+        sql`${sendLog.result} IN ('sent', 'foreign')`,
+      )).all();
+      if (previous.some((row) => lead.threadIds.includes(row.id))) return cancel('step-already-sent');
     }
 
     // Step 3: exclusion list and recipient validity, rechecked right before sending.
@@ -617,16 +743,24 @@ export class SendLoop {
         await this.flagForAttention(cfg, lead, now, note, result);
         return cancel(`gave-up: ${reason}`);
       };
-      const domain = to.slice(to.lastIndexOf('@') + 1);
-      const template = pickTemplate(candidates, templateUsage(db, cfg.spaceKey, language), domain);
-      if (!template) return contentDefer('no-template');
-      const rendered = renderTemplate(template, lead, (this.deps.sender ?? defaultSender)(cfg, mb.settings));
-      if ('error' in rendered) return contentDefer(`render-failed: ${rendered.error}`);
-      const optOut = BUILTIN_OPT_OUT[language] ?? (await this.deps.optOutLine?.(cfg.spaceKey, language)) ?? null;
-      if (!optOut) return contentDefer('optout-missing');
+      const rendered = renderOutreachTemplate(db, cfg, lead, language, candidates, (this.deps.sender ?? defaultSender)(cfg, mb.settings));
+      if ('error' in rendered) return contentDefer(rendered.error);
+      const withFooter = await outreachFooter(cfg, language, rendered.text, () => this.deps.optOutLine?.(cfg.spaceKey, language) ?? Promise.resolve(null));
+      if (!withFooter) return contentDefer('optout-missing');
       subject = rendered.subject;
-      text = appendOptOut(rendered.text, optOut);
-      templateId = template.id;
+      text = withFooter;
+      templateId = rendered.templateId;
+    }
+
+    if (confirmation && renderPreview(cfg, mb.settings.displayName, lead.email, subject, text).confirmation !== confirmation) {
+      return this.skip(result, item, 'preview-changed');
+    }
+    try {
+      const latest = (await readSchedule(client, cfg.spaceKey)).get(lead.issueKey);
+      if (latest?.suspended || stepControl(kind, latest)?.paused) return this.skip(result, item, 'send-paused');
+      if (!confirmation && effectiveDue(item, latest) > iso(now)) return this.skip(result, item, 'rescheduled-in-jira');
+    } catch {
+      return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), 'schedule-unavailable');
     }
 
     let raw: Buffer;
@@ -663,18 +797,19 @@ export class SendLoop {
         messageId,
         kind,
         templateId,
+        subject,
         sentAt,
         result: 'claimed',
       })
       .returning({ id: sendLog.id })
       .get();
-    return { item, cfg, mb, lead, kind, raw, messageId, password, subject, text, sentAt, logRowId: logRow.id };
+    return { item, cfg, mb, lead, kind, raw, messageId, password, subject, text, logRowId: logRow.id };
   }
 
   /** Steps 4b-8: the claim in Jira, SMTP and the bookkeeping. Runs outside the send lock. */
   private async deliver(claim: Claimed, now: DateTime, result: TickResult): Promise<Outcome> {
     const { db, client } = this.deps;
-    const { item, cfg, mb, lead, kind, raw, messageId, password, subject, text, sentAt } = claim;
+    const { item, cfg, mb, lead, kind, raw, messageId, password, subject, text } = claim;
     const logRow = { id: claim.logRowId };
 
     // Step 4b: nothing is sent unless "invio in corso" + the planned Message-ID are in Jira.
@@ -715,7 +850,8 @@ export class SendLoop {
 
     // The email is out. Record it locally first (cannot fail because of Jira), then do the rest
     // best-effort: none of these failures may cause a second send.
-    db.update(sendLog).set({ result: 'sent' }).where(eq(sendLog.id, logRow.id)).run();
+    const acceptedAt = this.deps.clock?.() ?? now;
+    this.recordAcceptance(logRow.id, acceptedAt);
     db.delete(deferStreaks).where(eq(deferStreaks.issueKey, item.issueKey)).run();
     setItemState(db, item.id, 'done');
     result.sent.push({ spaceKey: cfg.spaceKey, issueKey: lead.issueKey, mailbox: mb.settings.address, kind, messageId });
@@ -726,13 +862,13 @@ export class SendLoop {
       result.warnings.push(`${lead.issueKey}: copy to Sent failed: ${message(err)}`);
     }
     try {
-      await logActivity(client, lead.issueKey, { direction: 'out', at: sentAt, subject, body: text, messageId }); // step 7
+      await logActivity(client, lead.issueKey, { direction: 'out', at: iso(acceptedAt), subject, body: text, messageId }); // step 7
     } catch (err) {
       this.pendingActivity.set(messageId, { subject, text });
       result.warnings.push(`${lead.issueKey}: activity log failed: ${message(err)}`);
     }
     try {
-      await applyNextState(client, db, cfg, lead.issueKey, kind, now); // step 8
+      await applyNextState(client, db, cfg, lead.issueKey, kind, acceptedAt); // step 8
     } catch (err) {
       result.warnings.push(`${lead.issueKey}: status update failed, retried on the next tick: ${message(err)}`);
     }

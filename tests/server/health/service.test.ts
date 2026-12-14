@@ -112,7 +112,8 @@ describe('HealthService', () => {
     await svc.runDnsChecks(mailbox);
     expect(svc.mailboxBlocked(MB)).toBe(true);
     const rows = db.$client.prepare('select count(*) as n from health_checks where mailbox = ?').get(MB) as { n: number };
-    expect(rows.n).toBe(4 + 1 + 3);
+    expect(rows.n).toBe(4 + 2 + 3);
+    expect(svc.status(MB).blocked).toBe(true);
   });
 
   /** Mailbox with a passed preflight and a 3/100 bounce pause. */

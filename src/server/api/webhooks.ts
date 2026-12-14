@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { webhookUrlSchema, type WebhookLocal } from '../config/local-settings.js';
 import { webhookStatus } from '../db/schema.js';
-import { readWebhookStatus } from '../events/webhooks.js';
+import { readWebhookStatus, storeEmailEvent, withEmailEvent } from '../events/webhooks.js';
 import { EVENT_TYPES } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse } from './errors.js';
@@ -39,7 +39,7 @@ export const webhookRoutes =
       return {
         id: w.id,
         url: w.url,
-        events: w.events,
+        events: withEmailEvent(deps.db, [w])[0]!.events,
         enabled: w.enabled,
         hasSecret: (await deps.secrets.get(w.secretKey)) !== null,
         failure: status?.state === 'failed' ? { error: status.lastError ?? 'errore', at: status.at } : null,
@@ -64,7 +64,7 @@ export const webhookRoutes =
       const current = deps.settings.load().webhooks ?? [];
       if (current.length >= MAX_WEBHOOKS) throw new HttpError(409, 'too-many-webhooks', `Al massimo ${MAX_WEBHOOKS} webhook`);
       const id = `wh_${randomBytes(8).toString('hex').slice(0, 10)}`;
-      const hook: WebhookLocal = { id, url: body.url, secretKey: secretKeyOf(id), events: body.events, enabled: body.enabled };
+      const hook: WebhookLocal = { id, url: body.url, secretKey: secretKeyOf(id), events: body.events.filter((type) => type !== 'email.sent'), enabled: body.enabled };
       await deps.secrets.set(hook.secretKey, body.secret);
       try {
         replace([...current, hook]);
@@ -72,6 +72,7 @@ export const webhookRoutes =
         await deps.secrets.delete(hook.secretKey);
         throw err;
       }
+      storeEmailEvent(deps.db, id, body.events.includes('email.sent'));
       return reply.code(201).send({ webhook: await view(hook) });
     });
 
@@ -87,10 +88,11 @@ export const webhookRoutes =
       const next: WebhookLocal = {
         ...hook,
         ...(patch.url !== undefined ? { url: patch.url } : {}),
-        ...(patch.events !== undefined ? { events: patch.events } : {}),
+        ...(patch.events !== undefined ? { events: patch.events.filter((type) => type !== 'email.sent') } : {}),
         ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
       };
       replace((deps.settings.load().webhooks ?? []).map((w) => (w.id === id ? next : w)));
+      if (patch.events) storeEmailEvent(deps.db, id, patch.events.includes('email.sent'));
       // A new address or secret starts from a clean slate: the old failure no longer says anything.
       if (patch.url !== undefined || patch.secret !== undefined) deps.db.delete(webhookStatus).where(eq(webhookStatus.webhookId, id)).run();
       return { webhook: await view(next) };
@@ -101,6 +103,7 @@ export const webhookRoutes =
       const hook = find(id);
       replace((deps.settings.load().webhooks ?? []).filter((w) => w.id !== id));
       await deps.secrets.delete(hook.secretKey);
+      storeEmailEvent(deps.db, id, false);
       deps.db.delete(webhookStatus).where(eq(webhookStatus.webhookId, id)).run();
       return { ok: true };
     });

@@ -84,6 +84,7 @@ export interface InboxTickResult {
   warnings: string[];
   /** True when another pass was already running: nothing was done. */
   busy?: true;
+  checkedMailboxes?: string[];
 }
 
 type LogKind = (typeof inboundLog.$inferSelect)['kind'];
@@ -169,9 +170,9 @@ export class InboxLoop {
   }
 
   /** One complete pass, waiting for a pass in flight first. Used at startup, before the first send tick. */
-  async runOnce(): Promise<InboxTickResult> {
+  async runOnce(address?: string): Promise<InboxTickResult> {
     while (this.inflight) await this.inflight.catch(() => undefined);
-    return this.tick();
+    return (await this.exclusive(() => this.doTick(address))) ?? { processed: [], warnings: [], busy: true };
   }
 
   start(): void {
@@ -218,12 +219,13 @@ export class InboxLoop {
     }
   }
 
-  private async doTick(): Promise<InboxTickResult> {
+  private async doTick(address?: string): Promise<InboxTickResult> {
     const result: InboxTickResult = { processed: [], warnings: [] };
     this.needsRequeue = false;
     const byMailbox = new Map<string, SpaceRuntime[]>();
     for (const space of this.spaces.values()) {
       const key = space.cfg.mailbox.toLowerCase();
+      if (address && key !== address.toLowerCase()) continue;
       byMailbox.set(key, [...(byMailbox.get(key) ?? []), space]);
     }
     for (const spaces of byMailbox.values()) {
@@ -234,7 +236,8 @@ export class InboxLoop {
       const mb = this.deps.mailbox(spaces[0]!.cfg.mailbox);
       if (!mb) continue;
       try {
-        await this.processMailbox({ mb, address: mb.settings.address, held, result });
+        await this.processMailbox({ mb, address: mb.settings.address, held, result }, Boolean(address));
+        if (address) (result.checkedMailboxes ??= []).push(mb.settings.address);
       } catch (err) {
         result.warnings.push(`${mb.settings.address}: ${message(err)}`);
       }
@@ -260,7 +263,7 @@ export class InboxLoop {
     this.deps.db.insert(mailboxState).values(row).onConflictDoUpdate({ target: mailboxState.mailbox, set: row }).run();
   }
 
-  private async processMailbox(ctx: Context): Promise<void> {
+  private async processMailbox(ctx: Context, force = false): Promise<void> {
     const { db } = this.deps;
     const { mb, address } = ctx;
     // Nothing can be a reply to us unless this mailbox sent something (here, or on another PC that
@@ -277,7 +280,7 @@ export class InboxLoop {
       )
       .limit(1)
       .get();
-    if (!sentHere && !cached) return;
+    if (!force && !sentHere && !cached) return;
 
     await mb.imap.connect?.();
     try {
@@ -342,7 +345,7 @@ export class InboxLoop {
   /** Our send log first, then the thread ids the lead carries in Jira (emails sent by another PC). */
   private findOrigin(address: string, id: string): Origin | undefined {
     const { db } = this.deps;
-    const sent = db.select().from(sendLog).where(and(eq(sendLog.messageId, id), eq(sendLog.mailbox, address))).get();
+    const sent = db.select().from(sendLog).where(and(eq(sendLog.messageId, id), eq(sendLog.mailbox, address), ne(sendLog.kind, 'test'))).get();
     if (sent) return { issueKey: sent.issueKey, spaceKey: sent.spaceKey, recipient: sent.recipient };
     const lead = db
       .select()
@@ -557,7 +560,7 @@ export class InboxLoop {
     for (const row of db
       .select({ issueKey: sendLog.issueKey, spaceKey: sendLog.spaceKey })
       .from(sendLog)
-      .where(and(eq(sendLog.mailbox, ctx.address), sql`lower(${sendLog.recipient}) = ${address}`))
+      .where(and(eq(sendLog.mailbox, ctx.address), ne(sendLog.kind, 'test'), sql`lower(${sendLog.recipient}) = ${address}`))
       .all()) {
       if (spaceKeys.includes(row.spaceKey)) matches.set(row.issueKey, row.spaceKey);
     }

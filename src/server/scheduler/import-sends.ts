@@ -1,3 +1,4 @@
+import { and, eq, isNull } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { Db } from '../db/index.js';
 import { sendLog } from '../db/schema.js';
@@ -53,11 +54,14 @@ export async function importSentActivity(client: JiraClient, cfg: SpaceConfig, d
           messageId: entry.messageId,
           kind,
           templateId: null,
+          subject: entry.subject,
           sentAt,
           result: 'foreign',
         })
         .onConflictDoNothing()
         .run();
+      if (!changes) db.update(sendLog).set({ subject: entry.subject })
+        .where(and(eq(sendLog.messageId, entry.messageId), isNull(sendLog.subject))).run();
       added += changes;
     }
   }

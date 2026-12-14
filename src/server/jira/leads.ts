@@ -126,6 +126,7 @@ export async function syncLeads(
   const fieldIds = [
     map.email, map.firstName, map.lastName, map.company, map.language, map.country, map.source,
     map.outreachStatus, map.nextSendAt, map.threadIds,
+    map.emailBody, map.followup1Body, map.followup2Body,
   ].filter((id): id is string => id !== undefined);
   const jql = `project = "${cfg.spaceKey}" AND (labels is EMPTY OR labels != ${CONFIG_LABEL})`;
 
@@ -135,6 +136,7 @@ export async function syncLeads(
   const seen: string[] = [];
   const now = new Date().toISOString();
   const leads: Lead[] = [];
+  const excerpt = (body?: string) => body?.split(/\r?\n/).filter((line) => line.trim()).slice(0, 2).join('\n').slice(0, 500);
   for await (const issue of client.search(jql, [...fieldIds, 'labels'])) {
     const labels = issue.fields.labels;
     if (Array.isArray(labels) && labels.includes(CONFIG_LABEL)) continue;
@@ -165,6 +167,11 @@ export async function syncLeads(
       outreachStatus: lead.status,
       nextSendAt: lead.nextSendAt ?? null,
       threadMessageIds: lead.threadIds,
+      jiraExcerpt: cfg.preparationMode === 'jira' ? {
+        first: excerpt(lead.emailBody),
+        followup1: excerpt(lead.followup1Body),
+        followup2: excerpt(lead.followup2Body),
+      } : null,
       updatedAt: now,
     };
     db.insert(leadsCache).values(row).onConflictDoUpdate({ target: leadsCache.issueKey, set: row }).run();
@@ -207,6 +214,17 @@ export async function setLeadStatus(
       .where(eq(leadsCache.issueKey, issueKey))
       .run();
   }
+  const transitionId = cfg.workflowTransitions?.[status];
+  if (transitionId) {
+    try {
+      const transitions = await client.availableTransitions(issueKey);
+      if (transitions.some((transition) => transition.id === transitionId)) await client.transitionIssue(issueKey, transitionId);
+    } catch (error) {
+      // The Outreach state is already committed, including SMTP claims. A workflow error cannot undo it.
+      console.warn(`${issueKey}: transizione Jira ${transitionId} non applicata`, error instanceof Error ? error.message : '');
+    }
+  }
+
 }
 
 /** Old installations stored strings; Jira REST v3 returns ADF for the managed textarea. */

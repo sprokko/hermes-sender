@@ -5,6 +5,7 @@ import { Notice } from './components/Notice';
 import { SpacesContext } from './components/spaces';
 import { Link, navigate, path, useRoute } from './router';
 import { SECTIONS, SpaceLayout, asFilter, type SectionId } from './routes/SpaceLayout';
+import { SendLog } from './routes/SendLog';
 import { Setup } from './routes/Setup';
 import { useAsync } from './useAsync';
 
@@ -53,6 +54,7 @@ function Shell({ settings, mock }: { settings: LocalSettingsView; mock: boolean 
           ))}
         </nav>
         <div className="appbar-right">
+          {jiraOk && <Link to="/registro-invii" className="plain">Registro invii</Link>}
           <Link to="/configurazione" className="plain">Configurazione</Link>
         </div>
       </header>
@@ -63,6 +65,8 @@ function Shell({ settings, mock }: { settings: LocalSettingsView; mock: boolean 
       <main id="main" tabIndex={-1}>
         {head === 'configurazione' ? (
           <Setup step={Number(route.query.get('passo')) || 1} />
+        ) : head === 'registro-invii' ? (
+          <SendLog />
         ) : head === 'spazi' && key ? (
           jiraOk ? (
             spaces.data === undefined ? (

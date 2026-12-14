@@ -38,7 +38,7 @@ export const WebhookLocalSchema = z
     url: webhookUrlSchema,
     /** Keyring key of the signing secret: `webhook:{id}`. */
     secretKey: z.string().min(1),
-    events: z.array(z.enum(EVENT_TYPES)),
+    events: z.array(z.enum(EVENT_TYPES.filter((type) => type !== 'email.sent'))),
     enabled: z.boolean().default(false),
   })
   .strict();

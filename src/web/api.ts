@@ -132,11 +132,49 @@ export interface QueueItem {
   name: string | null;
   company: string | null;
 }
+export interface ScheduledItem extends QueueItem {
+  position: number | null;
+  scheduledAt: string | null;
+  sendPaused: boolean;
+  suspended: boolean;
+}
+
+export interface SchedulingView {
+  jiraMode: boolean;
+  mailbox: string | null;
+  paused: boolean;
+  heldByThisPc: boolean;
+  days: { date: string; count: number }[];
+  items: ScheduledItem[];
+  leads: { issueKey: string; jiraUrl: string; excerpt: string | null; suspended: boolean }[];
+}
+
+export type ScheduleChange =
+  | { action: 'suspend'; value: boolean }
+  | { action: 'pause'; kind: TemplateKind; value: boolean }
+  | { action: 'reschedule'; kind: TemplateKind; dueAt: string }
+  | { action: 'move'; before: string | null; after?: boolean };
+
+export interface EmailPreview { html: string; text: string; subject: string; to: string; confirmation: string }
+export interface LogRow {
+  id: number;
+  sentAt: string;
+  spaceKey: string;
+  mailbox: string;
+  recipient: string;
+  kind: string;
+  subject: string | null;
+  result: 'sent' | 'claimed' | 'failed';
+  issueKey: string;
+  jiraUrl: string | null;
+}
+
 export interface QueueResponse {
   paused: boolean;
   heldByThisPc: boolean;
   handedOver?: boolean;
-  items: QueueItem[];
+  items: (QueueItem & Partial<ScheduledItem>)[];
+  days?: SchedulingView['days'];
 }
 
 export interface JobInfo {
@@ -228,7 +266,7 @@ export const api = {
   previewEmail: (key: string, signatureHtml: string, style: EmailStyle) =>
     call<{ html: string; text: string }>('POST', `/api/spaces/${enc(key)}/email/preview`, { signatureHtml, style }),
   previewJiraEmail: (key: string, issueKey: string, kind: TemplateKind) =>
-    call<{ html: string; text: string; subject: string; to: string }>('GET', `/api/spaces/${enc(key)}/leads/${enc(issueKey)}/preview?kind=${kind}`),
+    call<EmailPreview>('GET', `/api/spaces/${enc(key)}/leads/${enc(issueKey)}/preview?kind=${kind}`),
   badges: (key: string) => call<Badges>('GET', `/api/spaces/${enc(key)}/badges`),
 
   conversations: (key: string, filter?: ConversationFilter) =>
@@ -245,6 +283,12 @@ export const api = {
   discardDraft: (issueKey: string) => call<{ ok: true; status: string }>('POST', `/api/drafts/${enc(issueKey)}/discard`),
   regenerateDraft: (issueKey: string) => call<{ draft: DraftView; classificazione: string }>('POST', `/api/drafts/${enc(issueKey)}/regenerate`),
 
+  scheduling: (key: string) => call<SchedulingView>('GET', `/api/spaces/${enc(key)}/leads/scheduling`),
+  scheduleLead: (key: string, issue: string, change: ScheduleChange) =>
+    call<{ ok: true }>('PUT', `/api/spaces/${enc(key)}/leads/${enc(issue)}/schedule`, change),
+  sendLead: (key: string, issue: string, kind: TemplateKind, confirmation: string, test: boolean) =>
+    call<{ messageId: string; warnings: string[] }>('POST', `/api/spaces/${enc(key)}/leads/${enc(issue)}/send`, { kind, confirmation, test }),
+  sendLog: (query: string) => call<{ rows: LogRow[]; next: boolean }>('GET', `/api/send-log?${query}`),
   queue: (key: string) => call<QueueResponse>('GET', `/api/spaces/${enc(key)}/queue`),
   pause: (key: string) => call<{ paused: true }>('POST', `/api/spaces/${enc(key)}/pause`),
   resume: (key: string) => call<{ paused: false }>('POST', `/api/spaces/${enc(key)}/resume`),
@@ -261,6 +305,7 @@ export const api = {
   jobs: (key: string) => call<{ jobs: JobInfo[] }>('GET', `/api/spaces/${enc(key)}/jobs`).then((r) => r.jobs),
 
   mailboxes: () => call<{ mailboxes: MailboxHealth[] }>('GET', '/api/health/mailboxes').then((r) => r.mailboxes),
+  recheckMailbox: (address: string) => call<MailboxHealth>('POST', `/api/health/mailboxes/${enc(address)}/recheck`),
   unblock: (address: string) => call<MailboxHealth>('POST', `/api/health/mailboxes/${enc(address)}/unblock`),
   pauseMailbox: (address: string) => call<{ paused: true; spaces: string[] }>('POST', `/api/health/mailboxes/${enc(address)}/pause`),
   resumeMailbox: (address: string) => call<{ paused: false; spaces: string[] }>('POST', `/api/health/mailboxes/${enc(address)}/resume`),
@@ -295,7 +340,7 @@ export const api = {
       call<{ smtp: 'ok' | 'fail' | 'unknown'; imap: 'ok' | 'fail'; imapError?: string }>('POST', `/api/setup/mailboxes/${enc(address)}/test`),
     fields: (project?: string) => call<{ fields: JiraFieldOption[] }>('GET', `/api/setup/fields${project ? `?project=${enc(project)}` : ''}`).then((r) => r.fields),
     plan: (key: string) => call<{ plan: SetupPlan }>('GET', `/api/setup/spaces/${enc(key)}/plan`).then((r) => r.plan),
-    apply: (key: string, b: { confirm: true; company: string; mailbox: string; defaultLanguage: string; offer?: string; skipRoleAddresses?: boolean; fieldMap: FieldMapping }) =>
+    apply: (key: string, b: { confirm: true; company: string; mailbox: string; defaultLanguage: string; offer?: string; skipRoleAddresses?: boolean; preparationMode?: 'jira' | 'ai'; fieldMap: FieldMapping }) =>
       call<{ ok: true; config: SpaceConfig; manualSteps: string[] }>('POST', `/api/setup/spaces/${enc(key)}/apply`, b),
   },
 };
