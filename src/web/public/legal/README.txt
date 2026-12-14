@@ -1,4 +1,4 @@
-hermes sender 1.4.0 — third-party notices
+hermes sender 1.4.1 — third-party notices
 
 This application distributes Node.js and the .NET Windows desktop runtime.
 Node.js permits redistribution subject to its included copyright and license notices.
@@ -11,6 +11,8 @@ Original license files within node_modules are retained as well.
 The MIT option is used for dependencies offered under MIT OR EUPL.
 The unchanged date-holidays dataset remains licensed under CC-BY-SA-4.0 with its
 original source data, attribution and license in node_modules/date-holidays.
+Inline action icons are adapted from Lucide, including Feather-derived icons.
+The ISC and MIT notices are included in LUCIDE-LICENSE.txt.
 This does not relicense hermes sender or its branding under any dependency license.
 
 These notice files are shipped inside dist/web/legal in both the Windows installer
@@ -29,3 +31,4 @@ https://github.com/epicweb-dev/invariant/blob/main/package.json
 https://github.com/epicweb-dev/invariant/blob/main/README.md
 https://github.com/jsumners/abstract-logging/blob/master/Readme.md
 https://github.com/remy/mit-license/blob/master/users/jsumners.json
+https://github.com/lucide-icons/lucide/blob/main/LICENSE

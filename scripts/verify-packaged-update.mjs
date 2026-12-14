@@ -1,23 +1,27 @@
-// CI-only smoke: original 0.3.0 updater + actual Windows package, entirely synthetic data.
+// CI-only smoke: stable 1.4.0 updater and schema + actual Windows package, entirely synthetic data.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
 import { createLauncher } from '../launcher/launcher.mjs';
 import { openDb } from '../dist/server/db/index.js';
 import { saveSettings } from '../dist/server/config/local-settings.js';
 import { getMachine } from '../dist/server/config/machine.js';
 import { KeyringSecretStore } from '../dist/server/config/secrets.js';
-import { leadsCache, sendLog, inboundLog, mailboxState, jobs } from '../dist/server/db/schema.js';
+import { leadsCache, sendLog, inboundLog, mailboxState, jobs, queue } from '../dist/server/db/schema.js';
 
 assert.equal(process.platform, 'win32', 'Run on the Windows validation runner');
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Never run against a personal installation');
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const previousVersion = '1.4.0';
+const migration = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8')).entries.at(-1);
+assert.equal(migration.tag, '0007_empty_madame_web', 'Reassess the stable SQLite fixture for newer migrations');
 const originalHash = '91bab48def3f18815b38ef833260ee5756c76a4407185a6ce76ca2fb164a3b11';
 const canonicalLauncher = readFileSync('launcher/launcher.mjs', 'utf8').replace(/\r\n/g, '\n');
-assert.equal(createHash('sha256').update(canonicalLauncher).digest('hex'), originalHash, 'Installed 0.3.0 updater source changed: reassess compatibility');
+assert.equal(createHash('sha256').update(canonicalLauncher).digest('hex'), originalHash, 'Installed 1.4.0 updater source changed: reassess compatibility');
 const zipName = `hermes-sender-v${version}-win-x64.zip`;
 const zipFile = resolve('release', zipName);
 const checksum = readFileSync(`${zipFile}.sha256`, 'utf8');
@@ -25,14 +29,17 @@ assert.equal(createHash('sha256').update(readFileSync(zipFile)).digest('hex'), c
 const sandbox = mkdtempSync(join(process.env.RUNNER_TEMP, 'hermes-package-update-'));
 const rootDir = join(sandbox, 'application');
 const dataDir = join(sandbox, 'data');
-const oldDir = join(rootDir, 'versions', '0.3.0');
+const oldDir = join(rootDir, 'versions', previousVersion);
 mkdirSync(join(oldDir, 'dist', 'server'), { recursive: true });
 mkdirSync(dataDir, { recursive: true });
 const cfg = { spaceKey: 'XX', company: 'Synthetic company', mailbox: 'sender@example.test', defaultLanguage: 'it', autoMode: false, paused: true, mailboxPaused: true,
   fieldMap: { email: 'customfield_1', firstName: 'customfield_2', outreachStatus: 'customfield_8', nextSendAt: 'customfield_9', threadIds: 'customfield_10', draftState: 'customfield_8' },
   offer: 'Synthetic commercial configuration', signatureHtml: '<b>Synthetic signature</b>', skipRoleAddresses: true };
 const template = { id: 't_aaaaaaaaaa', spaceKey: 'XX', language: 'it', kind: 'first', subject: 'Saved subject', body: 'Saved template {nome}', createdAt: new Date().toISOString() };
+const lease = { machineId: 'other-synthetic-machine', machineName: 'Existing sender PC',
+  acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() };
 const properties = new Map([
+  ['lead-outreach.lease', lease],
   ['lead-outreach.config', cfg],
   ['lead-outreach.templates.it.first.meta', { chunks: 1 }],
   ['lead-outreach.templates.it.first.0', [template]],
@@ -100,33 +107,43 @@ try {
   db.insert(inboundLog).values({ mailbox: cfg.mailbox, uid: 3, messageId: '<reply@example.test>', issueKey: 'XX-1', kind: 'reply', receivedAt: at, processedAt: at }).run();
   db.insert(mailboxState).values({ mailbox: cfg.mailbox, lastUid: 3, uidValidity: '123' }).run();
   db.insert(jobs).values({ type: 'generate-templates', params: '{"spaceKey":"XX"}', state: 'done', updatedAt: at }).run();
-  const tables = [leadsCache, sendLog, inboundLog, mailboxState, jobs];
+  db.insert(queue).values({ spaceKey: 'XX', issueKey: 'XX-2', kind: 'followup1', dueAt: at }).run();
+  const tables = [leadsCache, sendLog, inboundLog, mailboxState, jobs, queue];
   const snapshots = tables.map((table) => db.select().from(table).all());
+  // Restore the 1.4.0 schema in this synthetic fixture before the packaged service ever opens it.
+  db.$client.exec(`
+    DROP TABLE webhook_outbox;
+    DROP TABLE webhook_email_events;
+    ALTER TABLE leads_cache DROP COLUMN jira_excerpt;
+    ALTER TABLE queue DROP COLUMN retry_at;
+    ALTER TABLE send_log DROP COLUMN subject;
+    DELETE FROM __drizzle_migrations WHERE created_at = ${migration.when};
+  `);
   db.$client.close();
   const portServer = createServer();
   await listen(portServer);
   const port = portServer.address().port;
   await close(portServer);
   const base = `http://127.0.0.1:${port}`;
-  writeFileSync(join(oldDir, 'package.json'), JSON.stringify({ type: 'module', version: '0.3.0' }));
+  writeFileSync(join(oldDir, 'package.json'), JSON.stringify({ type: 'module', version: previousVersion }));
   writeFileSync(join(oldDir, 'dist', 'server', 'index.js'), `
 import { createServer } from 'node:http';
 const server = createServer((req,res) => {
   res.setHeader('Content-Type','application/json');
   if (req.url === '/api/version/check' && req.method === 'POST') { process.send({type:'check-updates'}); res.end('{"ok":true}'); return; }
-  res.end('{"ok":true,"product":"hermes-sender","version":"0.3.0"}');
+  res.end('{"ok":true,"product":"hermes-sender","version":"${previousVersion}"}');
 });
 server.listen(Number(process.env.PORT),'127.0.0.1');
 process.on('message', msg => { if(msg.type==='shutdown') server.close(()=>process.exit(0)); });
 process.on('disconnect',()=>process.exit(0));
 `);
-  writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.3.0', previous: null, rejected: [] }));
+  writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: previousVersion, previous: null, rejected: [] }));
   launcher = createLauncher({ rootDir, dataDir, port,
     env: { ...process.env, MOCK: '', PORT: String(port), HERMES_SENDER_HOME: rootDir, HERMES_SENDER_DATA_DIR: dataDir },
     releasesUrl: `http://127.0.0.1:${releases.address().port}/releases/latest`, checkOnStart: false, checkIntervalMs: 0,
     healthTimeoutMs: 30_000, healthIntervalMs: 100, shutdownTimeoutMs: 15_000, silentChild: true });
   assert.equal((await launcher.start()).healthy, true);
-  assert.equal((await (await fetch(`${base}/api/health`)).json()).version, '0.3.0');
+  assert.equal((await (await fetch(`${base}/api/health`)).json()).version, previousVersion);
   assert.equal((await fetch(`${base}/api/version/check`, { method: 'POST' })).status, 200);
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
@@ -159,8 +176,15 @@ process.on('disconnect',()=>process.exit(0));
   const templates = await api('spaces/XX/templates?lang=it');
   assert.deepEqual(templates.templates, [template]);
   projectsVisible = true;
-  assert.equal((await api('spaces')).spaces[0].key, 'XX');
+  const [space] = (await api('spaces')).spaces;
+  assert.equal(space.key, 'XX');
+  assert.equal(space.heldByThisPc, false);
+  assert.equal(space.handedOver, true);
+  assert.deepEqual(space.leaseHolder, { machineName: lease.machineName, expiresAt: lease.expiresAt });
   await launcher.stop(); launcher = undefined;
+  const migrated = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'), { readOnly: true });
+  assert.ok(migrated.prepare('SELECT 1 FROM __drizzle_migrations WHERE created_at = ?').get(migration.when), 'The installed service did not apply the 1.4.1 migration');
+  migrated.close();
   const reopened = openDb(join(dataDir, 'hermes-sender.sqlite'));
   tables.forEach((table, i) => assert.deepEqual(reopened.select().from(table).all(), snapshots[i]));
   reopened.$client.close();
@@ -171,12 +195,12 @@ process.on('disconnect',()=>process.exit(0));
   assert.deepEqual(mutations, [], 'Synthetic Jira configuration was modified');
   assert.equal(readdirSync(join(dataDir, 'backups')).length, 1);
   mkdirSync('reports', { recursive: true });
-  writeFileSync('reports/packaged-update.json', JSON.stringify({ from: '0.3.0', to: version, platform: 'win-x64', result: 'passed',
+  writeFileSync('reports/packaged-update.json', JSON.stringify({ from: previousVersion, to: version, platform: 'win-x64', result: 'passed',
     trigger: 'POST /api/version/check', originalUpdaterSha256: originalHash, checksum: 'passed', backup: 'passed',
     settings: 'preserved', machine: 'preserved', jiraCredentials: 'preserved (synthetic)', ionosCredentials: 'preserved (synthetic)',
     mailboxes: 'preserved', jiraSpaces: 'preserved (simulated)', mappings: 'preserved', ai: 'preserved', templates: 'preserved', htmlSignature: 'preserved',
-    sendHistory: 'preserved', conversations: 'preserved', commercialConfiguration: 'preserved', jiraWrites: 0, realEmails: 0 }, null, 2));
-  console.log(`Real Windows update package verified: 0.3.0 -> ${version}.`);
+    sqliteMigration: 'passed', queue: 'preserved', sendingLease: 'preserved', sendHistory: 'preserved', conversations: 'preserved', commercialConfiguration: 'preserved', jiraWrites: 0, realEmails: 0 }, null, 2));
+  console.log(`Real Windows update package verified: ${previousVersion} -> ${version}.`);
 } finally {
   await launcher?.stop();
   for (const key of createdKeys) await credentials.delete(key);

@@ -98,7 +98,7 @@ jobs:
       - name: Verify Windows metadata and silent installation
         shell: pwsh
         run: ./scripts/verify-windows-installer.ps1
-      - name: Upgrade installed 0.3.0 with the real Windows update package
+      - name: Upgrade installed 1.4.0 with the real Windows update package
         run: node scripts/verify-packaged-update.mjs
       - name: Upload validation reports
         if: always()
