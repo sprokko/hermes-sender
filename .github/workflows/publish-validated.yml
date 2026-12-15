@@ -1,0 +1,73 @@
+name: Publish already validated Windows artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable tag matching the validated run
+        required: true
+        type: string
+      validated_run:
+        description: Release workflow run with a successful Windows installer job
+        required: true
+        type: string
+      publish:
+        description: Publication authorized by the operator
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      VALIDATED_RUN: ${{ inputs.validated_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Require matching tag and successful Windows validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VALIDATED_RUN" =~ ^[0-9]+$ ]]
+          expected_commit=$(git rev-parse HEAD)
+          run_commit=$(gh api "repos/$REPO/actions/runs/$VALIDATED_RUN" --jq .head_sha)
+          [[ "$run_commit" == "$expected_commit" ]]
+          [[ "$(gh api "repos/$REPO/actions/runs/$VALIDATED_RUN" --jq .path)" == '.github/workflows/release.yml' ]]
+          gh api "repos/$REPO/actions/runs/$VALIDATED_RUN/jobs?filter=latest" |
+            jq -e 'any(.jobs[]; .name == "windows-installer" and .conclusion == "success")'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: artifacts/stable
+          run-id: ${{ inputs.validated_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-isolated-review-1.4.2
+          path: artifacts/review
+          run-id: ${{ inputs.validated_run }}
+          github-token: ${{ github.token }}
+      - name: Verify checksums and publish files from nested artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' checksum; do
+            (cd "$(dirname "$checksum")" && sha256sum --check "$(basename "$checksum")")
+          done < <(find artifacts -type f -name '*.sha256' -print0)
+          mapfile -d '' -t release_files < <(find artifacts -type f -print0)
+          [[ ${#release_files[@]} == 7 ]]
+          [[ -z "$(find artifacts -type f -printf '%f\n' | sort | uniq -d)" ]]
+          gh release create "$TAG" "${release_files[@]}" --repo "$REPO" --title "hermes sender ${TAG#v}" --verify-tag --generate-notes
