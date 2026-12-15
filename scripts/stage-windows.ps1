@@ -18,6 +18,10 @@ $dependencyTests = Join-Path $versionDir 'node_modules/@fastify/send/test'
 if (Test-Path $dependencyTests) { Remove-Item $dependencyTests -Recurse -Force }
 Copy-Item (Join-Path $projectRoot 'launcher/launcher.mjs') (Join-Path $stage 'launcher.mjs')
 Copy-Item (Join-Path $projectRoot 'assets/hermes-sender.ico') (Join-Path $stage 'assets/hermes-sender.ico')
-Copy-Item (Join-Path $projectRoot 'windows/tray/publish/hermes-sender.exe') (Join-Path $stage 'hermes-sender.exe')
+# A self-contained publish can still emit native DLLs beside the single-file executable.
+# Ship the complete output; testing on a runner with .NET installed must not hide missing files.
+Copy-Item (Join-Path $projectRoot 'windows/tray/publish/*') $stage -Recurse -Force
+Get-ChildItem (Join-Path $projectRoot 'windows/tray/publish') -Recurse -File |
+    Select-Object Name, Length | ConvertTo-Json | Set-Content (Join-Path $projectRoot 'reports/tray-publish-files.json')
 Copy-Item (node -p 'process.execPath') (Join-Path $stage 'runtime/node.exe')
 Write-Host "Staged hermes sender $version at $stage"

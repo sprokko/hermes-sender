@@ -8,6 +8,7 @@
 - Approvazione singola e multipla dei primi contatti separata dalle risposte IA. Recupero dei follow-up senza data con anteprima e conferma, mantenendo thread, esclusioni e controlli anti duplicazione.
 - Pulsante Aggiorna / Sincronizza Jira senza invii diretti e configurazioni replicabili tra progetti senza duplicare credenziali o dati dei lead.
 - Avvio Windows serializzato, porta locale 4780 esplicita, rimozione dei flag di sviluppo ereditati e log del launcher. Gli invii manuali attendono la fine della sincronizzazione.
+- L'installer include l'intero output della tray .NET, comprese eventuali dipendenze native esterne all'eseguibile.
 - Migrazioni SQLite additive e aggiornamento dalla 1.4.1 con conservazione di caselle, credenziali, impostazioni, storico, coda e programmazioni.
 - Ambiente Windows di prova separato su porta 4782 con Jira e posta simulati.
 

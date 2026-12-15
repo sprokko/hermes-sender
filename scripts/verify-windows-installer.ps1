@@ -23,5 +23,10 @@ foreach ($file in @('runtime/node.exe', 'hermes-sender.exe', 'launcher.mjs', 'as
     if (-not (Test-Path (Join-Path $target $file))) { throw "Missing installed file: $file" }
 }
 if ((Get-FileHash (Join-Path $target 'assets/hermes-sender.ico')).Hash -ne (Get-FileHash 'assets/hermes-sender.ico').Hash) { throw 'Official icon mismatch' }
+Get-ChildItem 'windows/tray/publish' -File -Recurse | ForEach-Object {
+    $relative = [IO.Path]::GetRelativePath((Resolve-Path 'windows/tray/publish').Path, $_.FullName)
+    $installed = Join-Path $target $relative
+    if (!(Test-Path $installed) -or (Get-FileHash $installed).Hash -ne (Get-FileHash $_.FullName).Hash) { throw "Missing or altered tray publish dependency: $relative" }
+}
 @{ version = $version; platform = 'win-x64'; installer = 'passed'; trayMetadata = 'passed'; logo = 'passed'; metadata = $metadata } | ConvertTo-Json | Set-Content reports/installer-verification.json
 Write-Host "Verified hermes sender $version Windows installer and tray metadata."
