@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           while IFS= read -r -d '' checksum; do
-            (cd "$(dirname "$checksum")" && sha256sum --check "$(basename "$checksum")")
+            (cd "$(dirname "$checksum")" && tr -d '\r' < "$(basename "$checksum")" | sha256sum --check -)
           done < <(find artifacts -type f -name '*.sha256' -print0)
           mapfile -d '' -t release_files < <(find artifacts -type f -print0)
           [[ ${#release_files[@]} == 7 ]]
