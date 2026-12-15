@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
@@ -202,6 +202,10 @@ process.on('disconnect',()=>process.exit(0));
   assert.equal(space.heldByThisPc, false);
   assert.equal(space.handedOver, true);
   assert.deepEqual(space.leaseHolder, { machineName: lease.machineName, expiresAt: lease.expiresAt });
+  // This fixture stores cached lead/history rows but does not publish lead issues in fake Jira.
+  // Reuse its initial catalog visibility so restart checks storage preservation, not removal
+  // of a lead missing from the central Jira source (covered separately by sync tests).
+  projectsVisible = false;
   await launcher.stop(); launcher = undefined;
   // Reopen the actual updated installation on the same port and data directory.
   launcher = createLauncher({ rootDir, dataDir, port,
@@ -236,5 +240,7 @@ process.on('disconnect',()=>process.exit(0));
   for (const key of createdKeys) await credentials.delete(key);
   await close(jira);
   await close(releases);
-  rmSync(sandbox, { recursive: true, force: true });
+  // Retain synthetic files on the disposable runner. Windows can still hold native DLL handles;
+  // a cleanup EPERM must never replace a useful assertion failure or discard diagnostic data.
+  console.log(`Synthetic update fixture retained at ${sandbox}`);
 }
