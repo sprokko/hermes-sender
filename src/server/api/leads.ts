@@ -1,12 +1,13 @@
+import { editableFields, snapshotRevision } from '../jira/lead-safety.js';
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import type { Db } from '../db/index.js';
 import { leadsCache, uiSeen } from '../db/schema.js';
 import { readActivityWithText } from '../jira/activity.js';
 import { JiraError, type JiraClient } from '../jira/client.js';
-import { parseLead, type OutreachStatus } from '../jira/leads.js';
+import { parseLead, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { readSpaceConfig } from '../jira/space-config.js';
-import { type SpaceConfig } from '../../shared/schemas.js';
+import { type SpaceConfig, type TemplateKind } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams, spaceOfIssue } from './errors.js';
 import { z } from 'zod';
@@ -33,6 +34,7 @@ function leadPath(params: unknown) {
 export type LeadRow = typeof leadsCache.$inferSelect;
 
 export interface LeadSummary {
+  commercialStatus?: { id: string; name: string } | null;
   issueKey: string;
   spaceKey: string;
   email: string | null;
@@ -59,6 +61,7 @@ export function seenKeys(db: Db, spaceKey: string): Set<string> {
 export function leadSummary(row: LeadRow, seen: Set<string>, draftApproved = false, draftCreatedAt?: string): LeadSummary {
   return {
     ...(draftCreatedAt !== undefined ? { draftCreatedAt } : {}),
+    commercialStatus: row.commercialStatus,
     issueKey: row.issueKey,
     spaceKey: row.spaceKey,
     email: row.email,
@@ -126,6 +129,36 @@ export async function readThread(client: JiraClient, issueKey: string): Promise<
   }));
 }
 
+export async function previewLead(deps: ApiDeps, client: JiraClient, cfg: SpaceConfig, lead: Lead, kind: TemplateKind) {
+  const key = cfg.spaceKey;
+  const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === cfg.mailbox.toLowerCase());
+  try {
+    const name = sender?.displayName ?? '';
+    if (cfg.preparationMode !== 'jira') {
+      const language = resolveLanguage(lead, cfg);
+      const templates = await new TemplateStore(client).list(key, language, kind);
+      const rendered = renderOutreachTemplate(deps.db, cfg, lead, language, templates, {
+        name, company: cfg.company, signature: resolveSignature(cfg, name).text,
+      });
+      if ('error' in rendered) throw new HttpError(409, rendered.error, 'Nessun template utilizzabile per il lead');
+      const text = await outreachFooter(cfg, language, rendered.text, () => readOptOut(client, key, language));
+      if (!text) throw new HttpError(409, 'optout-missing', 'Testo di disiscrizione mancante');
+      let subject = rendered.subject;
+      if (kind !== 'first') {
+        const original = (await readActivityWithText(client, lead.issueKey)).find((entry) => entry.messageId === lead.threadIds[0] && entry.direction === 'out' && entry.note === undefined && entry.messageId !== 'n/a');
+        if (!original) throw new HttpError(409, 'thread-missing', 'Prima email originale mancante: follow-up bloccato');
+        subject = original.subject;
+      }
+      return renderPreview(cfg, name, lead.email, subject, text);
+    }
+    const content = await prepareJiraContent(client, cfg, lead, kind, name);
+    return renderPreview(cfg, sender?.displayName ?? '', lead.email, content.subject, content.text);
+  } catch (err) {
+    if (err instanceof JiraContentError) throw new HttpError(409, 'jira-content-missing', err.message);
+    throw err;
+  }
+}
+
 /** Every lead of a space with its status, including the ones never contacted (the "Lead" page). */
 export const leadRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
@@ -138,38 +171,27 @@ export const leadRoutes =
       const issue = await client.getIssue(issueKey, Object.values(cfg.fieldMap));
       const lead = parseLead(key, issueKey, issue.fields, cfg);
       if (!lead) throw new HttpError(409, 'invalid-lead', 'Email del lead non valida');
-      const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === cfg.mailbox.toLowerCase());
-      try {
-        const name = sender?.displayName ?? '';
-        if (cfg.preparationMode !== 'jira') {
-          const language = resolveLanguage(lead, cfg);
-          const templates = await new TemplateStore(client).list(key, language, kind);
-          const rendered = renderOutreachTemplate(deps.db, cfg, lead, language, templates, {
-            name, company: cfg.company, signature: resolveSignature(cfg, name).text,
-          });
-          if ('error' in rendered) throw new HttpError(409, rendered.error, 'Nessun template utilizzabile per il lead');
-          const text = await outreachFooter(cfg, language, rendered.text, () => readOptOut(client, key, language));
-          if (!text) throw new HttpError(409, 'optout-missing', 'Testo di disiscrizione mancante');
-          return renderPreview(cfg, name, lead.email, rendered.subject, text);
-        }
-        const content = await prepareJiraContent(client, cfg, lead, kind, name);
-        return renderPreview(cfg, sender?.displayName ?? '', lead.email, content.subject, content.text);
-      } catch (err) {
-        if (err instanceof JiraContentError) throw new HttpError(409, 'jira-content-missing', err.message);
-        throw err;
-      }
+      return previewLead(deps, client, cfg, lead, kind);
     });
     app.put('/spaces/:key/leads/:issueKey/schedule', async (req) => {
       const { key, issueKey } = leadPath(req.params);
       const change = parse(z.discriminatedUnion('action', [
         z.object({ action: z.literal('suspend'), value: z.boolean() }),
         z.object({ action: z.literal('pause'), kind: z.enum(TEMPLATE_KINDS), value: z.boolean() }),
-        z.object({ action: z.literal('reschedule'), kind: z.enum(TEMPLATE_KINDS), dueAt: z.iso.datetime() }),
+        z.object({ action: z.literal('reschedule'), kind: z.enum(TEMPLATE_KINDS), dueAt: z.iso.datetime(), revision: z.string().length(64).optional() }),
         z.object({ action: z.literal('move'), before: z.string().nullable(), after: z.boolean().optional() }),
       ]), req.body);
-      const { status, client, nextSendAt } = await liveStatus(deps, issueKey);
+      const { status, client, cfg, nextSendAt } = await liveStatus(deps, issueKey);
+      if ((change.action === 'suspend' && !change.value) || (change.action === 'pause' && !change.value)) {
+        throw new HttpError(409, 'confirmation-required', 'Per riprendere apri l’anteprima e conferma quale email verrà inviata.');
+      }
       const active = kindForStatus(status);
       if ('kind' in change && active !== change.kind) throw new HttpError(409, 'status-changed', 'Il prossimo invio è cambiato');
+      if (change.action === 'reschedule') {
+        const live = await client.getIssue(issueKey, editableFields(cfg));
+        if (snapshotRevision(live.fields, cfg) !== change.revision) throw new HttpError(409, 'jira-conflict', 'Riaprire la programmazione: i dati Jira devono essere verificati.');
+        await client.updateFields(issueKey, { [cfg.fieldMap.nextSendAt]: change.dueAt });
+      }
       const queueView = change.action === 'move' ? await readQueue(deps, key) : null;
       await updateSchedule(client, key, (rows) => {
         const current = rows.get(issueKey) ?? { issueKey };
@@ -188,11 +210,12 @@ export const leadRoutes =
           return new Map([...ranked, ...[...rows].filter(([key]) => !rest.includes(key))]);
         } else {
           const step = current.steps?.[change.kind];
-          const update = change.action === 'pause' ? { paused: change.value } : { dueAt: new Date(change.dueAt).toISOString(), basisAt: nextSendAt ?? null };
+          const update = change.action === 'pause' ? { paused: change.value } : { dueAt: new Date(change.dueAt).toISOString(), basisAt: change.action === 'reschedule' ? change.dueAt : nextSendAt ?? null };
           rows.set(issueKey, { ...current, steps: { ...current.steps, [change.kind]: { ...step, ...update } } });
         }
         return rows;
       });
+      await deps.runtime.requeue(key);
       return { ok: true };
     });
 

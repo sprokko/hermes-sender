@@ -14,7 +14,9 @@ export const MailboxLocalSchema = z
     imapHost: z.string().default('imap.ionos.it'),
     imapPort: z.number().int().positive().default(993),
     /** DKIM selectors to check for this mailbox; defaults to the IONOS ones (health/ionos.ts). */
-    dkimSelectors: z.array(z.string().min(1)).min(1).optional(),
+    dkimSelectors: z.array(z.string().regex(/^[A-Za-z0-9._-]+$/)).min(1).optional(),
+    /** Expected authorized SPF terms for providers other than IONOS, e.g. include:_spf.example.com or ip4:192.0.2.1. */
+    spfMechanisms: z.array(z.string().regex(/^(?:include:[a-zA-Z0-9._-]+|ip[46]:[a-fA-F0-9.:/]+|a(?::[a-zA-Z0-9._-]+)?|mx(?::[a-zA-Z0-9._-]+)?)$/)).min(1).optional(),
     firstUseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected ISO date YYYY-MM-DD'),
   })
   .strict();

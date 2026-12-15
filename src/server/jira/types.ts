@@ -44,6 +44,7 @@ export interface JiraField {
   id: string;
   name: string;
   custom?: boolean;
+  schema?: { type?: string; custom?: string };
   [key: string]: unknown;
 }
 

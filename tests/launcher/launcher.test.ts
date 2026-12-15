@@ -567,12 +567,17 @@ describe('launcher end-to-end flows', () => {
     const assertPreserved = seedInstalledData(dataDir);
     const oldDb = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'));
     oldDb.exec(`
+      DROP TABLE commercial_sync;
+      ALTER TABLE leads_cache DROP COLUMN commercial_status;
+      ALTER TABLE leads_cache DROP COLUMN jira_updated_at;
+      ALTER TABLE send_log DROP COLUMN body;
+      ALTER TABLE send_log DROP COLUMN finalization_pending;
       DROP TABLE webhook_outbox;
       DROP TABLE webhook_email_events;
       ALTER TABLE leads_cache DROP COLUMN jira_excerpt;
       ALTER TABLE queue DROP COLUMN retry_at;
       ALTER TABLE send_log DROP COLUMN subject;
-      DELETE FROM __drizzle_migrations WHERE created_at = (SELECT MAX(created_at) FROM __drizzle_migrations);
+      DELETE FROM __drizzle_migrations WHERE created_at >= 1797236764741;
     `);
     oldDb.close();
     const migration = readFileSync(new URL('../../drizzle/0007_empty_madame_web.sql', import.meta.url), 'utf8');

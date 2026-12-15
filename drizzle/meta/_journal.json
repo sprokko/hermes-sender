@@ -57,6 +57,20 @@
       "when": 1797236764741,
       "tag": "0007_empty_madame_web",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797277406572,
+      "tag": "0008_boring_paper_doll",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797278031791,
+      "tag": "0009_tranquil_smiling_tiger",
+      "breakpoints": true
     }
   ]
 }

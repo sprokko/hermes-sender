@@ -263,6 +263,8 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
       imapHost: '127.0.0.1',
       imapPort: 3143,
       firstUseDate: '2026-11-01',
+      spfMechanisms: ['include:_spf-eu.ionos.com'],
+      dkimSelectors: ['s1-ionos'],
     };
     saveSettings({ jira: { baseUrl: BASE, email: 'me@example.com' }, ai: { provider: 'claude' }, mailboxes: [mailbox] });
     const secrets = new MemorySecretStore();

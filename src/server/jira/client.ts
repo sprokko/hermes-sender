@@ -227,9 +227,14 @@ export class JiraClient {
     return `${this.baseUrl}/browse/${encodeURIComponent(issueKey)}`;
   }
 
-  async availableTransitions(issueKey: string): Promise<{ id: string }[]> {
-    const result = await this.json<{ transitions: { id: string }[] }>('GET', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`);
+  async availableTransitions(issueKey: string): Promise<{ id: string; name?: string; to?: { id: string; name: string } }[]> {
+    const result = await this.json<{ transitions: { id: string; name?: string; to?: { id: string; name: string } }[] }>('GET', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`);
     return result.transitions;
+  }
+
+  async projectStatuses(project: string): Promise<{ id: string; name: string }[]> {
+    const types = await this.json<{ statuses: { id: string; name: string }[] }[]>('GET', `/rest/api/3/project/${encodeURIComponent(project)}/statuses`);
+    return [...new Map(types.flatMap((type) => type.statuses).map((status) => [status.id, status])).values()];
   }
 
   async transitionIssue(issueKey: string, id: string): Promise<void> {

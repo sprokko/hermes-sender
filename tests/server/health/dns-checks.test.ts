@@ -61,3 +61,16 @@ describe('checkDomain', () => {
     expect(checks.map((c) => c.status)).toEqual(['unknown', 'unknown', 'unknown', 'unknown']);
   });
 });
+
+describe('mailbox provider configuration', () => {
+  it('accepts a configured non-IONOS SPF sender and DKIM selector, without weakening unknown-provider checks', async () => {
+    const resolver = fakeResolver({
+      txt: { 'provider.test': [['v=spf1 include:_spf.provider.test -all']], 'custom._domainkey.provider.test': [['v=DKIM1; p=publickey']] },
+    });
+    const checks = await checkDomain('provider.test', resolver, { spfMechanisms: ['include:_spf.provider.test'], dkimSelectors: ['custom'] });
+    expect(checks.find((c) => c.check === 'spf')?.status).toBe('ok');
+    expect(checks.find((c) => c.check === 'dkim')?.status).toBe('ok');
+    const blocked = await checkDomain('provider.test', resolver, { spfMechanisms: [], dkimSelectors: [] });
+    expect(blocked.find((c) => c.check === 'spf')?.status).toBe('fail'); expect(blocked.find((c) => c.check === 'dkim')?.status).toBe('fail');
+  });
+});

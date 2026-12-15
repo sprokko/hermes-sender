@@ -2,7 +2,7 @@
 
 ![Logo ufficiale di hermes sender](assets/hermes-sender.png)
 
-App locale per Windows con server Fastify e interfaccia React. Gestisce lead Jira, caselle IONOS, follow-up, bozze da approvare e controlli di salute della posta. I dati restano sul PC e le credenziali sono conservate nel portachiavi di Windows.
+App locale per Windows con server Fastify e interfaccia React. Gestisce lead Jira, caselle SMTP/IMAP, follow-up, bozze da approvare e controlli di salute della posta. I dati restano sul PC e le credenziali sono conservate nel portachiavi di Windows.
 
 Il progetto deriva da **Lead Outreach** di Franz-89. La cronologia Git e i crediti dell'autore originale sono conservati. I file storici in `docs/` documentano anche il funzionamento dell'applicazione precedente.
 
@@ -48,7 +48,7 @@ Alla prima apertura parte la procedura guidata (**Configurazione**), in sei pass
 
 1. **Jira**: indirizzo del sito, email, token API; pulsante di test della connessione.
 2. **IA**: scegli Claude Code o Codex e verifica che il comando risponda, oppure continua senza IA se userai i testi Jira.
-3. **Caselle IONOS**: indirizzo, nome del mittente, password, data di inizio uso (serve al piano di riscaldamento). I server sono precompilati (`smtp.ionos.it`, `imap.ionos.it`).
+3. **Caselle email**: indirizzo, nome del mittente, password, data di inizio uso (serve al piano di riscaldamento). I server sono precompilati per IONOS ma modificabili. Per altri provider configura anche i meccanismi SPF e i selettori DKIM.
 4. **Spazi**: scegli gli spazi Jira da usare e per ciascuno azienda, casella mittente e lingua predefinita. Ogni spazio deve essere un progetto **gestito dall'azienda** (company-managed): i progetti gestiti dal team non sono supportati e la preparazione li rifiuta con un messaggio chiaro.
 5. **Preparazione**: l'app mostra i campi personalizzati e l'issue di configurazione che le servono, e le schermate del progetto a cui aggiungerà i campi; crea e aggiunge tutto solo all'ultimo passo, dopo la tua conferma. Se un campo esiste già, lo usa; se è già su una schermata, non lo tocca. Aggiungere i campi alle schermate richiede i **permessi di amministratore Jira**: senza, Jira rifiuta la modifica e l'app te lo dice, indicando quali schermate sono state aggiornate.
 6. **Mappatura dei campi**: cerca per nome o ID Jira i campi del lead, i tre testi delle email e l’oggetto. Nelle impostazioni dello spazio puoi modificare la mappatura e scegliere tra Generazione IA e Testi precompilati in Jira.
@@ -180,3 +180,7 @@ Per n8n, Make o script propri: nella scheda Impostazioni di uno spazio, sezione 
 - `npm run dev:mock`: avvia server e interfaccia (Vite) con dati Jira finti, senza posta, IA né portachiavi (imposta `MOCK=1` e `HERMES_SENDER_DEV=1`; rifiutato con `NODE_ENV=production`).
 - `npm run dev`: sviluppo con servizi reali.
 - `npm test`, `npm run test:integration` (usa `docker-compose.test.yml` con un server di posta di prova), `npm run typecheck`, `npm run lint`.
+
+## Candidato 1.4.2
+
+La nuova versione è preparata su branch dedicato e non è pubblicata. Vedi [modifiche, configurazione, verifiche e limiti della 1.4.2](docs/releases/1.4.2.md). I primi contatti con testi precompilati Jira richiedono approvazione del contenuto corrente; le risposte IA continuano a essere approvate separatamente in Conversazioni.

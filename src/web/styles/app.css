@@ -320,3 +320,21 @@ dialog.dialog::backdrop { background: rgb(27 35 32 / 0.55); }
 .send-log-table td, .send-log-table th { padding-inline: .5rem; }
 .send-log-table td { font-size: var(--text-sm); vertical-align: middle; }
 .log-ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 1.4.2: the lead workspace uses the full window; actions stay visible. */
+.page-wide { max-width: none; padding-inline: clamp(.65rem, 1.3vw, 1.6rem); }
+.lead-table { min-width: 1440px; }
+.lead-table th { font-size: .73rem; white-space: normal; }
+.lead-table td { padding-inline: .5rem; }
+.lead-actions { flex-wrap: wrap; max-width: 12rem; gap: .1rem; }
+.lead-state { display: flex; align-items: center; gap: .1rem; }
+.lead-state .chip { white-space: normal; }
+.lead-filters { align-items: end; gap: .7rem; }
+.lead-filters .field { min-width: 13rem; }
+.action-tooltip { display: inline-flex; }
+.jira-sync { max-width: 30rem; align-items: flex-end; }
+.jira-sync .btn { display: inline-flex; align-items: center; gap: .5rem; }
+.lead-compare { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; font-size: .8rem; }
+.sync-spinner { display: inline-flex; animation: jira-spin 1s linear infinite; }
+@keyframes jira-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync-spinner { animation: none; } }

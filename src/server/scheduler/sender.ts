@@ -1,8 +1,11 @@
-import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
+import { firstApprovalValid } from '../jira/lead-safety.js';
+import { isSentEmail } from '../jira/activity.js';
+import { syncCommercial } from '../jira/commercial.js';
+import { and, eq, gte, ne, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
-import { deferStreaks, inboundLog, leadsCache, queue, sendLog } from '../db/schema.js';
+import { commercialSync, deferStreaks, inboundLog, leadsCache, queue, sendLog } from '../db/schema.js';
 import type { DnsResolver } from '../health/dns-checks.js';
 import { checkRecipient } from '../health/recipient.js';
 import type { HealthService } from '../health/service.js';
@@ -203,21 +206,21 @@ export async function finalizeSent(
   const issue = await client.getIssue(row.issueKey, [cfg.fieldMap.outreachStatus]);
   const raw = issue.fields[cfg.fieldMap.outreachStatus];
   const status = typeof raw === 'object' && raw !== null && 'value' in raw ? raw.value : raw;
-  if (status !== 'invio in corso') {
-    if (typeof status === 'string') {
-      db.update(leadsCache).set({ outreachStatus: status }).where(eq(leadsCache.issueKey, row.issueKey)).run();
-    }
-    return;
-  }
   const logged = (await readActivity(client, row.issueKey)).some((e) => e.messageId === row.messageId);
   if (!logged) {
     await logActivity(client, row.issueKey, {
       direction: 'out',
       at: row.sentAt,
       subject: pending?.subject ?? row.subject ?? '(oggetto non disponibile)',
-      body: pending?.text ?? '(testo non disponibile: registrazione ritardata)',
+      body: pending?.text ?? row.body ?? '(testo non disponibile: registrazione ritardata)',
       messageId: row.messageId,
     });
+  }
+  if (status !== 'invio in corso') {
+    if (typeof status === 'string') {
+      db.update(leadsCache).set({ outreachStatus: status }).where(eq(leadsCache.issueKey, row.issueKey)).run();
+    }
+    return;
   }
   await applyNextState(client, db, cfg, row.issueKey, row.kind as SendKind, DateTime.fromISO(row.sentAt));
 }
@@ -292,7 +295,7 @@ export class SendLoop {
       leads.push(...leadsFromCache(this.deps.db, spaceKey));
       drafts.push(...(await source.listApproved(spaceKey)));
     }
-    return rebuildQueue(this.deps.db, leads, now, drafts);
+    return rebuildQueue(this.deps.db, leads, now, drafts, [...this.spaces.keys()]);
   }
 
   async tick(now: DateTime): Promise<TickResult> {
@@ -314,6 +317,9 @@ export class SendLoop {
     };
 
     await this.finalizePending(result, hasLease);
+    for (const space of this.spaces.values()) {
+      if (await hasLease(space.cfg.spaceKey)) result.warnings.push(...await syncCommercial(this.deps.client, this.deps.db, space.cfg));
+    }
 
     const controls = new Map<string, ScheduleControls>();
     for (const spaceKey of this.spaces.keys()) {
@@ -367,6 +373,7 @@ export class SendLoop {
         }
         attempts++;
         const outcome = typeof step === 'string' ? step : await this.deliver(step, now, result);
+        if (outcome === 'skipped' && result.skipped.at(-1)?.reason === 'first-approval-required') attempts--;
         if (outcome !== 'skipped') break; // one email per mailbox per tick
       }
     }
@@ -453,7 +460,12 @@ export class SendLoop {
 
   private recordAcceptance(id: number, at: DateTime): void {
     this.deps.db.transaction((tx) => {
-      const row = tx.update(sendLog).set({ result: 'sent', sentAt: iso(at) }).where(eq(sendLog.id, id)).returning().get();
+      const row = tx.update(sendLog).set({ result: 'sent', sentAt: iso(at), finalizationPending: true }).where(eq(sendLog.id, id)).returning().get();
+      if (row.kind === 'test') tx.update(sendLog).set({ finalizationPending: false }).where(eq(sendLog.id, row.id)).run();
+      const cfg = this.spaces.get(row.spaceKey)?.cfg;
+      if (row.kind !== 'test' && row.kind !== 'reply' && cfg?.commercialWorkflow?.targets[row.kind]) {
+        tx.insert(commercialSync).values({ messageId: row.messageId, issueKey: row.issueKey, spaceKey: row.spaceKey, kind: row.kind, at: row.sentAt }).onConflictDoNothing().run();
+      }
       this.deps.emailSent?.(row);
     });
   }
@@ -464,21 +476,15 @@ export class SendLoop {
     hasLease: (spaceKey: string) => Promise<boolean>,
   ): Promise<void> {
     const { db, client } = this.deps;
-    const stuck = db.select().from(leadsCache).where(eq(leadsCache.outreachStatus, 'invio in corso')).all();
-    for (const lead of stuck) {
-      const space = this.spaces.get(lead.spaceKey);
+    const pending = db.select().from(sendLog).where(and(eq(sendLog.finalizationPending, true), eq(sendLog.result, 'sent'), ne(sendLog.kind, 'test'))).all();
+    for (const row of pending) {
+      const space = this.spaces.get(row.spaceKey);
       if (!space) continue;
-      const row = db
-        .select()
-        .from(sendLog)
-        .where(and(eq(sendLog.issueKey, lead.issueKey), ne(sendLog.result, 'foreign'), ne(sendLog.kind, 'test')))
-        .orderBy(desc(sendLog.id))
-        .limit(1)
-        .get();
-      if (row?.result !== 'sent') continue; // claimed = in flight, failed = needs a person
+      const lead = { spaceKey: row.spaceKey, issueKey: row.issueKey };
       if (!(await hasLease(lead.spaceKey))) continue;
       try {
         await finalizeSent(client, db, space.cfg, row, this.pendingActivity.get(row.messageId));
+        db.update(sendLog).set({ finalizationPending: false }).where(eq(sendLog.id, row.id)).run();
         this.pendingActivity.delete(row.messageId);
         result.finalized.push(lead.issueKey);
       } catch (err) {
@@ -651,9 +657,16 @@ export class SendLoop {
     if (kind !== 'reply') {
       const previous = db.select({ id: sendLog.messageId }).from(sendLog).where(and(
         eq(sendLog.issueKey, lead.issueKey), eq(sendLog.kind, kind),
-        sql`${sendLog.result} IN ('sent', 'foreign')`,
+        sql`${sendLog.result} IN ('sent', 'foreign', 'claimed', 'failed')`,
       )).all();
-      if (previous.some((row) => lead.threadIds.includes(row.id))) return cancel('step-already-sent');
+      if (previous.length > 0) return cancel('step-already-sent');
+    }
+
+    if (kind !== 'reply') {
+      const history = await readActivity(client, lead.issueKey);
+      if (history.some((entry) => entry.direction === 'in' && entry.note === undefined)) return cancel('reply-received');
+      if (kind === 'first' && (lead.threadIds.length || history.some(isSentEmail))) return cancel('first-already-sent');
+      if (kind === 'first' && !(await firstApprovalValid(client, cfg, lead, mb.settings.displayName))) return this.skip(result, item, 'first-approval-required');
     }
 
     // Step 3: exclusion list and recipient validity, rechecked right before sending.
@@ -752,6 +765,15 @@ export class SendLoop {
       templateId = rendered.templateId;
     }
 
+    if ((kind === 'followup1' || kind === 'followup2') && cfg.preparationMode !== 'jira') {
+      const root = lead.threadIds[0];
+      const original = root && (await readActivity(client, lead.issueKey)).find((entry) => entry.messageId === root && isSentEmail(entry));
+      if (!original || !/^<[^<>\s]+>$/.test(root!)) return cancel('thread-missing');
+      subject = original.subject;
+      inReplyTo = lead.threadIds.at(-1);
+      references = lead.threadIds;
+    }
+
     if (confirmation && renderPreview(cfg, mb.settings.displayName, lead.email, subject, text).confirmation !== confirmation) {
       return this.skip(result, item, 'preview-changed');
     }
@@ -798,6 +820,7 @@ export class SendLoop {
         kind,
         templateId,
         subject,
+        body: text,
         sentAt,
         result: 'claimed',
       })
@@ -872,6 +895,7 @@ export class SendLoop {
     } catch (err) {
       result.warnings.push(`${lead.issueKey}: status update failed, retried on the next tick: ${message(err)}`);
     }
+    result.warnings.push(...await syncCommercial(client, db, cfg));
     if (kind === 'reply') {
       try {
         await this.deps.drafts?.markSent?.(item.payload as unknown as ApprovedDraft, messageId);

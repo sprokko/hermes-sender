@@ -106,8 +106,8 @@ export function leadsFromCache(db: Db, spaceKey: string): Lead[] {
  * are dropped. Overdue schedules (app closed for days) become due `now`: the backlog is never
  * recovered, today's limits apply. Leads whose follow-up has no schedule are left out.
  */
-export function rebuildQueue(db: Db, leads: Lead[], now: DateTime, drafts: ApprovedDraft[] = []): number {
-  const spaces = [...new Set([...leads.map((lead) => lead.spaceKey), ...drafts.map((draft) => draft.spaceKey)])];
+export function rebuildQueue(db: Db, leads: Lead[], now: DateTime, drafts: ApprovedDraft[] = [], spaceKeys: string[] = []): number {
+  const spaces = [...new Set([...spaceKeys, ...leads.map((lead) => lead.spaceKey), ...drafts.map((draft) => draft.spaceKey)])];
   const rows = buildQueueRows(leads, now, drafts);
   const retries = new Map((spaces.length ? db.select().from(queue).where(inArray(queue.spaceKey, spaces)).all() : [])
     .filter((row) => row.retryAt && row.state === 'pending')
@@ -139,7 +139,7 @@ export function buildQueueRows(leads: Lead[], now: DateTime, drafts: ApprovedDra
         dueAt = iso(next);
       }
     }
-    rows.push({ spaceKey: lead.spaceKey, issueKey: lead.issueKey, kind, dueAt });
+    rows.push({ spaceKey: lead.spaceKey, issueKey: lead.issueKey, kind, dueAt, payload: { basisAt: lead.nextSendAt ?? null } });
   }
 
   return rows;
@@ -150,7 +150,9 @@ export function stepControl(kind: string, control?: ScheduleControl) {
 }
 
 export function effectiveDue(row: QueueRow, control?: ScheduleControl): string {
-  const scheduled = stepControl(row.kind, control)?.dueAt ?? row.dueAt;
+  const step = stepControl(row.kind, control);
+  const valid = !row.payload || !('basisAt' in row.payload) || step?.basisAt === undefined || step.basisAt === row.payload.basisAt;
+  const scheduled = (valid ? step?.dueAt : undefined) ?? row.dueAt;
   return row.retryAt && row.retryAt > scheduled ? row.retryAt : scheduled;
 }
 

@@ -1,3 +1,4 @@
+import { useJiraSyncRefresh } from '../components/JiraSync';
 import { useEffect, useMemo, useState } from 'react';
 import { api, type ApproveResponse, type ConversationFilter, type DraftView, type LeadSummary, type ThreadMessage } from '../api';
 import { Chip, StatusChip } from '../components/Badges';
@@ -29,6 +30,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 export function Conversations({ spaceKey, filter, issueKey, onChanged }: Props) {
   const list = useAsync(() => api.conversations(spaceKey, filter), [spaceKey, filter]);
+  useJiraSyncRefresh(spaceKey, list.reload);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ response: ApproveResponse; names: Record<string, string> } | null>(null);
@@ -185,6 +187,7 @@ function BulkResult({ response, names }: { response: ApproveResponse; names: Rec
 function Thread({ issueKey, onChanged }: { issueKey: string; onChanged: () => void }) {
   const data = useAsync(() => api.conversation(issueKey), [issueKey]);
 
+  useJiraSyncRefresh(issueKey.slice(0, issueKey.lastIndexOf('-')), data.reload);
   useEffect(() => {
     // Opening a conversation counts as reading it (the badge of the new conclusions).
     api.markSeen(issueKey).then(onChanged, () => undefined);

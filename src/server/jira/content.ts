@@ -34,6 +34,14 @@ export function jiraContentText(raw: unknown): string | undefined {
   return text.trim() ? text : undefined;
 }
 
+/** Literal editor input uses hard breaks so a read/write round-trip preserves every newline. */
+export function literalTextToAdf(text: string) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  return { type: 'doc', version: 1, content: [{ type: 'paragraph', content: lines.flatMap((line, index) => [
+    ...(index ? [{ type: 'hardBreak' }] : []), ...(line ? [{ type: 'text', text: line }] : []),
+  ]) }] };
+}
+
 export class JiraContentError extends Error {}
 
 const BODY_FIELD = { first: 'emailBody', followup1: 'followup1Body', followup2: 'followup2Body' } as const;
@@ -47,7 +55,7 @@ export async function prepareJiraContent(client: JiraClient, cfg: SpaceConfig, l
   let inReplyTo: string | undefined;
   if (kind !== 'first') {
     const root = lead.threadIds[0];
-    if (!root) throw new JiraContentError('Thread della prima email mancante: follow-up bloccato');
+    if (!root || lead.threadIds.some((id) => !/^<[^<>\s]+>$/.test(id))) throw new JiraContentError('Thread della prima email mancante: follow-up bloccato');
     const original = (await readActivity(client, lead.issueKey)).find((e) => e.messageId === root && isSentEmail(e));
     if (!original) throw new JiraContentError('Oggetto della prima email non disponibile nello storico Jira');
     subject = original.subject;

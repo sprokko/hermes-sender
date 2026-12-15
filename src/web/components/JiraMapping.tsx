@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { STATUS_OPTIONS, jiraContentSchema, type FieldMap, type SpaceConfig, type TemplateKind } from '../../shared/schemas';
+import { jiraContentSchema, type FieldMap, type SpaceConfig, type TemplateKind } from '../../shared/schemas';
 import { api } from '../api';
 import { errorText } from '../format';
 import { useAsync } from '../useAsync';
@@ -30,7 +30,6 @@ export function JiraMapping({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (cfg:
   const [map, setMap] = useState<Record<string, string>>({ ...cfg.fieldMap });
   const [mode, setMode] = useState(cfg.preparationMode ?? 'ai');
   const [content, setContent] = useState(cfg.jiraContent ?? jiraContentSchema.parse({}));
-  const [transitions, setTransitions] = useState(cfg.workflowTransitions ?? {});
   const [footer, setFooter] = useState(cfg.optOutFooter ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -43,12 +42,10 @@ export function JiraMapping({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (cfg:
   const valid = MAPPING_FIELDS.filter((m) => m.required).every((m) => map[m.key]) && (mode !== 'jira' ||
     (map.emailBody && map.followup1Body && map.followup2Body && content.optOutLine.trim() &&
       (content.subjectMode === 'field' ? map.emailSubject : content.fixedSubject.trim() && !/[\r\n]/.test(content.fixedSubject))));
-  const validTransitions = Object.values(transitions).every((id) => !id || /^\d+$/.test(id));
   async function save() {
     setBusy(true); setError(null);
     try {
       onSaved(await api.saveConfig(cfg.spaceKey, { preparationMode: mode, jiraContent: content, optOutFooter: footer.trim() || null,
-        workflowTransitions: Object.fromEntries(Object.entries(transitions).filter(([, id]) => id)),
         fieldMap: Object.fromEntries(MAPPING_FIELDS.map((m) => [m.key, map[m.key] || null])) }));
       setSaved(true); setDirty(false);
     } catch (err) { setError(err); } finally { setBusy(false); }
@@ -86,17 +83,6 @@ export function JiraMapping({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (cfg:
       <textarea id="outreach-footer" maxLength={2000} value={footer} onChange={(e) => { setFooter(e.target.value); changed(); }} />
       <span className="hint">Lascia vuoto per usare il testo previsto per la lingua del lead.</span>
     </div>}
-    <details className="stack-sm">
-      <summary>Transizioni del workflow Jira</summary>
-      <p className="hint">Per gli stati da sincronizzare, inserisci l’ID numerico della transizione Jira. L’app la applica quando è disponibile per la scheda.</p>
-      <div className="form-grid">
-        {STATUS_OPTIONS.map((status, index) => <div key={status} className="field">
-          <label htmlFor={`jira-transition-${index}`}>{status}</label>
-          <input id={`jira-transition-${index}`} className="input" inputMode="numeric" pattern="[0-9]*" value={transitions[status] ?? ''}
-            onChange={(event) => { setTransitions({ ...transitions, [status]: event.target.value }); changed(); }} />
-        </div>)}
-      </div>
-    </details>
     <Loaded state={fields} what="i campi Jira">
       {(list) => <>
         {list.some((f) => f.projectAvailable === null) && <Notice tone="warn">Jira non ha fornito i campi disponibili nel progetto: puoi cercare in tutti i campi del sito.</Notice>}
@@ -108,7 +94,7 @@ export function JiraMapping({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (cfg:
       </>}
     </Loaded>
     {mode === 'jira' && !valid && <Notice tone="warn">Mappa i tre testi e configura l’oggetto. Un testo mancante nella scheda blocca il relativo invio e segnala il lead come «richiede attenzione».</Notice>}
-    <div><button className="btn btn-primary" disabled={busy || !valid || !validTransitions || !dirty} onClick={() => void save()}>Salva modalità e mappatura</button></div>
+    <div><button className="btn btn-primary" disabled={busy || !valid || !dirty} onClick={() => void save()}>Salva modalità e mappatura</button></div>
     {saved && <Notice tone="ok" live>Mappatura salvata.</Notice>}
     {mode === 'jira' && <div className="stack">
       <h3>Anteprima dalla scheda Jira</h3>

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { CommercialWorkflow, CopySpaceConfig } from '../components/CommercialWorkflow';
+import { Fragment, useEffect, useState } from 'react';
 import { api, type SpaceInfo, type VersionView } from '../api';
 import { Chip } from '../components/Badges';
 import { Dialog } from '../components/Dialog';
@@ -16,6 +17,7 @@ import { DEFAULT_EMAIL_STYLE, EMAIL_FONTS, type EmailFont, type EmailStyle, type
 type Limits = SpaceConfig['limits'];
 
 export function Settings({ spaceKey }: { spaceKey: string }) {
+  const [copied, setCopied] = useState(0);
   const config = useAsync(() => api.config(spaceKey), [spaceKey]);
   const spaces = useAsync(() => api.spaces(), [spaceKey]);
   const settings = useAsync(() => api.settings(), []);
@@ -32,15 +34,17 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
     <div className="stack">
       <Loaded state={config} what="le impostazioni dello spazio">
         {(cfg) => (
-          <>
+          <Fragment key={copied}>
             <JiraMapping key={spaceKey} cfg={cfg} onSaved={(c) => config.set(c)} />
+            <CommercialWorkflow key={`${spaceKey}/commercial`} cfg={cfg} onSaved={config.set} />
+            <CopySpaceConfig cfg={cfg} onSaved={(next) => { config.set(next); setCopied((n) => n + 1); shell.reload(); }} />
             <AutoMode cfg={cfg} onSaved={(c) => { config.set(c); shell.reload(); }} />
             <ExternalApproval cfg={cfg} onSaved={(c) => config.set(c)} />
             <LeaseSection spaceKey={spaceKey} space={space} onChanged={refresh} />
             <Limits cfg={cfg} onSaved={(c) => config.set(c)} />
             <Company cfg={cfg} onSaved={(c) => { config.set(c); shell.reload(); }} />
             <ContactFilter cfg={cfg} onSaved={(c) => config.set(c)} />
-          </>
+          </Fragment>
         )}
       </Loaded>
       <Loaded state={settings} what="le impostazioni di questo PC">

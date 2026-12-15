@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { leadsCache } from '../db/schema.js';
-import { parseLead } from '../jira/leads.js';
+import { parseLead, syncLeads } from '../jira/leads.js';
 import { prepareJiraContent } from '../jira/content.js';
 import { resolveSignature } from '../mail/signature.js';
 import type { FastifyPluginAsync } from 'fastify';
@@ -26,6 +26,8 @@ const configPatch = z.strictObject({
   jiraContent: jiraContentSchema.optional(),
   optOutFooter: spaceConfigSchema.shape.optOutFooter.nullable(),
   workflowTransitions: spaceConfigSchema.shape.workflowTransitions,
+  commercialWorkflow: spaceConfigSchema.shape.commercialWorkflow,
+  requireFirstApproval: spaceConfigSchema.shape.requireFirstApproval.optional(),
   allowExternalApproval: z.boolean().optional(),
   skipRoleAddresses: z.boolean().optional(),
   offer: z.string().optional(),
@@ -94,7 +96,45 @@ export async function listSpaces(deps: ApiDeps) {
 export const spaceRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
+    const syncing = new Set<string>();
+    const synced = new Map<string, string>();
+    app.get('/spaces/:key/sync', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      return { busy: syncing.has(key), lastSuccessAt: synced.get(key) ?? null };
+    });
+    app.post('/spaces/:key/sync', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      if (syncing.has(key)) throw new HttpError(409, 'sync-busy', 'Sincronizzazione già in corso');
+      syncing.add(key);
+      try {
+        if (deps.runtime.synchronize) await deps.runtime.synchronize(key);
+        else {
+          const client = deps.jira();
+          await syncLeads(client, await requireConfig(client, key), deps.db);
+          await deps.runtime.requeue(key);
+        }
+        const at = new Date().toISOString();
+        synced.set(key, at);
+        return { lastSuccessAt: at };
+      } finally { syncing.delete(key); }
+    });
+    app.get('/spaces/:key/commercial-statuses', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      return { statuses: await deps.jira().projectStatuses(key) };
+    });
+
     app.get('/spaces', async () => listSpaces(deps));
+
+    app.get('/spaces/:key/config-template', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const cfg = await requireConfig(deps.jira(), key);
+      return { template: {
+        company: cfg.company, defaultLanguage: cfg.defaultLanguage, preparationMode: cfg.preparationMode,
+        jiraContent: cfg.jiraContent, requireFirstApproval: cfg.requireFirstApproval,
+        signatureHtml: cfg.signatureHtml, emailStyle: cfg.emailStyle, offer: cfg.offer,
+        skipRoleAddresses: cfg.skipRoleAddresses, limits: cfg.limits,
+      } };
+    });
 
     app.get('/spaces/:key/config', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
@@ -128,6 +168,19 @@ export const spaceRoutes =
             throw new HttpError(400, 'invalid-jql', 'Jira non accetta il filtro JQL dei lead da contattare: controlla la sintassi');
           }
           throw err;
+        }
+      }
+      if (patch.commercialWorkflow) {
+        const statuses = await client.projectStatuses(key);
+        const ids = new Set(statuses.map((status) => status.id));
+        const workflow = patch.commercialWorkflow;
+        if ([...Object.values(workflow.targets), ...workflow.automaticFromStatusIds, ...workflow.protectedStatusIds].some((id) => !ids.has(id))) {
+          throw new HttpError(400, 'invalid-status-id', 'Usare gli stati restituiti da Jira per questo progetto');
+        }
+        const advanced = new Set(['caliente', 'en negociacion', 'ganado', 'perdido']);
+        if (new Set(Object.values(workflow.targets)).size !== Object.values(workflow.targets).length) throw new HttpError(400, 'duplicate-target', 'Scegli stati distinti per i tre passaggi');
+        if (Object.values(workflow.targets).some((id) => workflow.protectedStatusIds.includes(id) || statuses.some((status) => status.id === id && advanced.has(status.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase())))) {
+          throw new HttpError(400, 'protected-target', 'Uno stato protetto non può essere destinazione automatica');
         }
       }
       await writeSpaceConfig(client, key, next);

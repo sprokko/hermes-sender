@@ -94,7 +94,7 @@ export async function createMockApp(): Promise<MockApp> {
 
   // The lease of the space this PC holds is renewed like the real runtime does, so the demo stays stable.
   const renew = setInterval(() => {
-    for (const key of ['HCASA']) {
+    for (const key of ['HCASA', 'SOICOM']) {
       if (!(current.handedOverSpaces ?? []).includes(key)) void new LeaseManager(client, key, machine, { sleep: async () => undefined }).renew().catch(() => undefined);
     }
   }, 3 * 60_000);

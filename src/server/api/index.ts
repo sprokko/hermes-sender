@@ -1,3 +1,4 @@
+import { leadManagementRoutes } from './lead-management.js';
 import type { FastifyInstance } from 'fastify';
 import type { ApiDeps } from './deps.js';
 import { conversationRoutes } from './conversations.js';
@@ -22,6 +23,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
     spaceRoutes,
     conversationRoutes,
     leadRoutes,
+    leadManagementRoutes,
     draftRoutes,
     queueRoutes,
     sendLogRoutes,

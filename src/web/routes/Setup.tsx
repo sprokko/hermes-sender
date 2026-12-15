@@ -1,3 +1,4 @@
+import { ExistingSpaceConnect } from '../components/ExistingSpaceConnect';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, ApiError, type FieldMapping, type LocalSettingsView, type SetupPlan, type SpaceInfo } from '../api';
 import { Chip } from '../components/Badges';
@@ -220,7 +221,7 @@ const verdict = (v: string) => (v === 'ok' ? 'riuscito' : v === 'fail' ? 'rifiut
 
 function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: LocalSettingsView; onChanged: () => void; onNext: () => void; onBack: () => void }) {
   const today = new Date().toISOString().slice(0, 10);
-  const [f, setF] = useState({ address: '', displayName: '', password: '', smtpHost: 'smtp.ionos.it', smtpPort: '465', imapHost: 'imap.ionos.it', imapPort: '993', firstUseDate: today });
+  const [f, setF] = useState({ address: '', displayName: '', password: '', smtpHost: 'smtp.ionos.it', smtpPort: '465', imapHost: 'imap.ionos.it', imapPort: '993', firstUseDate: today, spfMechanisms: '', dkimSelectors: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [tests, setTests] = useState<Record<string, MailboxTest | string>>({});
@@ -242,7 +243,7 @@ function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: Loca
     setError(null);
     try {
       const address = f.address.trim().toLowerCase();
-      await api.setup.addMailbox({ address, displayName: f.displayName.trim(), password: f.password, smtpHost: f.smtpHost, smtpPort: Number(f.smtpPort), imapHost: f.imapHost, imapPort: Number(f.imapPort), firstUseDate: f.firstUseDate });
+      await api.setup.addMailbox({ address, displayName: f.displayName.trim(), password: f.password, smtpHost: f.smtpHost, smtpPort: Number(f.smtpPort), imapHost: f.imapHost, imapPort: Number(f.imapPort), firstUseDate: f.firstUseDate, ...(f.spfMechanisms.trim() ? { spfMechanisms: f.spfMechanisms.split(/[\s,]+/).filter(Boolean) } : {}), ...(f.dkimSelectors.trim() ? { dkimSelectors: f.dkimSelectors.split(/[\s,]+/).filter(Boolean) } : {}) });
       setF({ ...f, address: '', displayName: '', password: '' });
       onChanged();
       await test(address);
@@ -255,7 +256,7 @@ function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: Loca
 
   return (
     <StepCard
-      title="3. Caselle IONOS"
+      title="3. Caselle email"
       intro="Per ogni casella: indirizzo, nome del mittente e password. La password va nel portachiavi e non si rivede più. La data di inizio serve al piano di riscaldamento."
       actions={
         <>
@@ -300,6 +301,8 @@ function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: Loca
           <div className="field"><label htmlFor="mb-smtpport">Porta SMTP</label><input id="mb-smtpport" className="input" inputMode="numeric" value={f.smtpPort} onChange={set('smtpPort')} /></div>
           <div className="field"><label htmlFor="mb-imap">Server IMAP</label><input id="mb-imap" className="input" value={f.imapHost} onChange={set('imapHost')} /></div>
           <div className="field"><label htmlFor="mb-imapport">Porta IMAP</label><input id="mb-imapport" className="input" inputMode="numeric" value={f.imapPort} onChange={set('imapPort')} /></div>
+          <div className="field"><label htmlFor="mb-spf">Autorizzazioni SPF del provider</label><input id="mb-spf" className="input" placeholder="include:_spf.provider.example" value={f.spfMechanisms} onChange={set('spfMechanisms')} /><span className="hint">Per caselle diverse da IONOS, indica i meccanismi SPF autorizzati dal provider, separati da spazi.</span></div>
+          <div className="field"><label htmlFor="mb-dkim">Selettori DKIM del provider</label><input id="mb-dkim" className="input" placeholder="selector1 selector2" value={f.dkimSelectors} onChange={set('dkimSelectors')} /><span className="hint">Per IONOS si mantengono i valori predefiniti. Gli altri provider richiedono i propri selettori.</span></div>
         </div>
         {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
         <div><button className="btn" type="submit" disabled={!ready || busy}>Aggiungi e prova</button></div>
@@ -386,7 +389,7 @@ function StepPlan({ choices, onNext, onBack }: { choices: Record<string, SpaceCh
       }
     >
       {keys.length === 0 && <Notice tone="warn">Nessuno spazio scelto: torna al passo 4.</Notice>}
-      {keys.map((k) => <PlanOf key={k} spaceKey={k} />)}
+      {keys.map((k) => <div key={k} className="stack-sm"><PlanOf spaceKey={k} /><ExistingSpaceConnect spaceKey={k} company={choices[k]!.company} mailbox={choices[k]!.mailbox} language={choices[k]!.language} /></div>)}
     </StepCard>
   );
 }

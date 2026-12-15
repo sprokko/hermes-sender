@@ -72,7 +72,11 @@ export class HealthService {
   /** DNS (MX/SPF/DKIM/DMARC) and DNSBL checks for one mailbox. */
   async runDnsChecks(mailbox: MailboxLocal, options: DnsRunOptions = {}): Promise<Check[]> {
     const domain = domainOf(mailbox.address);
-    const dns = await checkDomain(domain, this.resolver, { dkimSelectors: mailbox.dkimSelectors });
+    const ionos = /(^|\.)(ionos\.[a-z.]+|1and1\.[a-z.]+)$/.test(mailbox.smtpHost.toLowerCase());
+    const dns = await checkDomain(domain, this.resolver, {
+      dkimSelectors: mailbox.dkimSelectors ?? (ionos ? undefined : []),
+      spfMechanisms: mailbox.spfMechanisms ?? (ionos ? undefined : []),
+    });
     const ips = await lookup(() => this.resolver.resolve4(mailbox.smtpHost));
     const lists = options.spamhaus ? listsWithSpamhaus() : DEFAULT_LISTS;
     const bl = await checkDnsbl(domain, ips.kind === 'ok' ? ips.value : [], this.resolver, lists);

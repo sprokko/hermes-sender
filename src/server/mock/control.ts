@@ -1,3 +1,6 @@
+import { syncLeads } from '../jira/leads.js';
+import { rebuildQueue, leadsFromCache } from '../scheduler/queue.js';
+import { DateTime } from 'luxon';
 import { and, eq } from 'drizzle-orm';
 import type { SettingsStore, SpaceControl, SpaceState } from '../api/deps.js';
 import type { Machine } from '../config/machine.js';
@@ -69,11 +72,17 @@ export class MockControl implements SpaceControl {
   async resume(spaceKey: string): Promise<void> {
     await this.setPaused(spaceKey, false);
   }
+  async synchronize(spaceKey: string): Promise<void> {
+    const cfg = await readSpaceConfig(this.client, spaceKey);
+    if (cfg) await syncLeads(this.client, cfg, this.db);
+    await this.requeue(spaceKey);
+  }
   async refreshSpace(): Promise<void> {}
   async reload(): Promise<void> {}
 
   /** Approved replies enter the queue, so that approving in the UI visibly changes the queue page. */
   async requeue(spaceKey: string): Promise<void> {
+    rebuildQueue(this.db, leadsFromCache(this.db, spaceKey), DateTime.now());
     const rows = this.db.select().from(leadsCache).where(and(eq(leadsCache.spaceKey, spaceKey), eq(leadsCache.outreachStatus, 'da approvare'))).all();
     for (const row of rows) {
       const draft = await readDraft(this.client, row.issueKey);

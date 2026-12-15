@@ -75,6 +75,7 @@ export interface Badges {
 export type ConversationFilter = 'da_approvare' | 'richiede_attenzione' | 'conclusa' | 'in_corso' | 'senza_risposta';
 
 export interface LeadSummary {
+  commercialStatus?: { id: string; name: string } | null;
   issueKey: string;
   spaceKey: string;
   email: string | null;
@@ -146,7 +147,7 @@ export interface SchedulingView {
   heldByThisPc: boolean;
   days: { date: string; count: number }[];
   items: ScheduledItem[];
-  leads: { issueKey: string; jiraUrl: string; excerpt: string | null; suspended: boolean }[];
+  leads: { issueKey: string; nextKind?: TemplateKind | null; firstApproved?: boolean; jiraUrl: string; excerpt: string | null; suspended: boolean }[];
 }
 
 export type ScheduleChange =
@@ -253,7 +254,31 @@ export interface GenerateRequest {
   example?: string;
 }
 
+export interface LeadEdit {
+  revision: string;
+  lead: { issueKey: string; status: string; nextSendAt?: string; commercialStatus?: { id: string; name: string }; emailSubject?: string; emailBody?: string; followup1Body?: string; followup2Body?: string };
+  fieldMap: SpaceConfig['fieldMap'];
+  transitions: { id: string; name?: string; to?: { id: string; name: string } }[];
+}
+export interface StatusInfo {
+  status: string; reason: string; at: string | null; error: string | null; actions: string;
+  lastOperation: { at: string; subject: string; text: string; note?: string } | null;
+  reply: { at: string; text: string } | null;
+  inbound: { kind: string; at: string } | null;
+  event: { type: string; at: string } | null;
+  syncErrors: string[];
+}
+
 export const api = {
+  syncState: (key: string) => call<{ busy: boolean; lastSuccessAt: string | null }>('GET', `/api/spaces/${enc(key)}/sync`),
+  syncJira: (key: string) => call<{ lastSuccessAt: string }>('POST', `/api/spaces/${enc(key)}/sync`, {}),
+  commercialStatuses: (key: string) => call<{ statuses: { id: string; name: string }[] }>('GET', `/api/spaces/${enc(key)}/commercial-statuses`).then((r) => r.statuses),
+  configTemplate: (key: string) => call<{ template: Partial<SpaceConfig> }>('GET', `/api/spaces/${enc(key)}/config-template`).then((r) => r.template),
+  leadEdit: (key: string, issue: string) => call<LeadEdit>('GET', `/api/spaces/${enc(key)}/leads/${enc(issue)}/edit`),
+  saveLead: (key: string, issue: string, changes: Record<string, unknown>) => call<{ ok: true }>('PUT', `/api/spaces/${enc(key)}/leads/${enc(issue)}/edit`, changes),
+  statusInfo: (key: string, issue: string) => call<StatusInfo>('GET', `/api/spaces/${enc(key)}/leads/${enc(issue)}/status-info`),
+  activateLead: (key: string, issue: string, kind: TemplateKind, confirmation: string, dueAt: string) => call<{ ok: true }>('POST', `/api/spaces/${enc(key)}/leads/${enc(issue)}/activate`, { kind, confirmation, dueAt }),
+  approveFirst: (key: string, leads: { issueKey: string; revision: string; confirmation: string }[]) => call<{ results: ApproveResult[] }>('POST', `/api/spaces/${enc(key)}/leads/approve-first`, { leads }),
   spaces: () => call<{ spaces: SpaceInfo[] }>('GET', '/api/spaces').then((r) => r.spaces),
   config: (key: string) => call<{ config: SpaceConfig }>('GET', `/api/spaces/${enc(key)}/config`).then((r) => r.config),
   /** A partial change: the server merges it into the shared configuration. */
@@ -329,12 +354,14 @@ export const api = {
   testWebhook: (id: string) => call<{ ok: boolean; status?: number; error?: string }>('POST', `/api/webhooks/${enc(id)}/test`),
 
   setup: {
+    connectExisting: (key: string, body: { confirm: true; configIssueKey: string; company: string; mailbox: string; defaultLanguage: string; fieldMap: Record<string, string> }) =>
+      call<{ ok: true }>('POST', `/api/setup/spaces/${enc(key)}/connect-existing`, body),
     jiraTest: (b: { baseUrl: string; email: string; token: string }) =>
       call<{ ok: boolean; user?: { displayName: string }; spaces?: { key: string; name: string }[]; error?: string }>('POST', '/api/setup/jira/test', b),
     jiraSave: (b: { baseUrl: string; email: string; token: string }) =>
       call<{ ok: true; user: { displayName: string }; spaces: { key: string; name: string }[] }>('POST', '/api/setup/jira', b),
     aiTest: (provider: 'claude' | 'codex') => call<{ provider: string; ok: boolean; version?: string; error?: string }>('POST', '/api/setup/ai/test', { provider }),
-    addMailbox: (b: { address: string; displayName: string; password: string; smtpHost: string; smtpPort: number; imapHost: string; imapPort: number; firstUseDate?: string }) =>
+    addMailbox: (b: { address: string; displayName: string; password: string; smtpHost: string; smtpPort: number; imapHost: string; imapPort: number; firstUseDate?: string; spfMechanisms?: string[]; dkimSelectors?: string[] }) =>
       call<{ mailbox: { address: string } }>('POST', '/api/setup/mailboxes', b),
     testMailbox: (address: string) =>
       call<{ smtp: 'ok' | 'fail' | 'unknown'; imap: 'ok' | 'fail'; imapError?: string }>('POST', `/api/setup/mailboxes/${enc(address)}/test`),

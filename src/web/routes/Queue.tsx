@@ -1,3 +1,4 @@
+import { useJiraSyncRefresh } from '../components/JiraSync';
 import { useState } from 'react';
 import { api } from '../api';
 import { Chip } from '../components/Badges';
@@ -11,6 +12,7 @@ import { useAsync } from '../useAsync';
 
 export function Queue({ spaceKey }: { spaceKey: string }) {
   const queue = useAsync(() => api.queue(spaceKey), [spaceKey]);
+  useJiraSyncRefresh(spaceKey, queue.reload);
   const shell = useSpaces();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);

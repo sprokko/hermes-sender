@@ -94,6 +94,13 @@ export const spaceConfigSchema = z.object({
   autoMode: z.boolean().default(false),
   preparationMode: z.enum(['ai', 'jira']).default('ai'),
   optOutFooter: z.string().trim().min(1).max(2000).optional(),
+  /** Commercial status IDs are discovered separately in every project. Only listed source states may advance automatically. */
+  commercialWorkflow: z.object({
+    targets: z.object({ first: z.string().optional(), followup1: z.string().optional(), followup2: z.string().optional() }),
+    automaticFromStatusIds: z.array(z.string()),
+    protectedStatusIds: z.array(z.string()),
+  }).optional(),
+  requireFirstApproval: z.boolean().default(true),
   workflowTransitions: z.partialRecord(z.enum(STATUS_OPTIONS), z.string().regex(/^\d+$/)).optional(),
   jiraContent: jiraContentSchema.default(() => jiraContentSchema.parse({})),
   /**

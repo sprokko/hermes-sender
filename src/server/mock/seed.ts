@@ -1,3 +1,4 @@
+import { seed142 } from './seed-142.js';
 import { randomBytes } from 'node:crypto';
 import type { SettingsStore } from '../api/deps.js';
 import type { Machine } from '../config/machine.js';
@@ -107,7 +108,7 @@ interface Lead {
 interface SpaceSpec {
   key: string;
   name: string;
-  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql' | 'signatureHtml' | 'emailStyle' | 'preparationMode' | 'jiraContent'> & {
+  config: Omit<SpaceConfig, 'fieldMap' | 'requireFirstApproval' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql' | 'signatureHtml' | 'emailStyle' | 'preparationMode' | 'jiraContent'> & {
     limits?: Record<string, unknown>;
     paused?: boolean;
   };
@@ -313,6 +314,7 @@ export async function seedMock(w: MockWorld): Promise<void> {
     for (const lead of s.leads) {
       const issue = jira.addIssue(s.key, lead.company, []);
       issue.fields = {
+        ...issue.fields,
         [FIELD_IDS.email]: lead.email,
         [FIELD_IDS.emailSubject]: `Una proposta per ${lead.company}`,
         [FIELD_IDS.emailBody]: `Buongiorno ${lead.first ?? lead.last ?? 'a voi'},\nle scrivo da ${cfg.company} per presentarle le nostre forniture.\n\nPosso inviarle il catalogo con le condizioni per la sua attività?`,
@@ -414,5 +416,6 @@ export async function seedMock(w: MockWorld): Promise<void> {
     { type: 'translate-templates', params: JSON.stringify({ spaceKey: 'STILO', fromLang: 'it', toLang: 'de' }), progress: 0, state: 'failed', error: 'nessun template di partenza', updatedAt: ago(0, 8, 15) },
   ]).run();
 
+  await seed142({ client, jira, db, machine, settings, secrets });
   seedHealth(db);
 }

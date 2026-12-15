@@ -62,6 +62,8 @@ export interface SpaceControl {
   refreshSpace(spaceKey: string): Promise<void>;
   /** Rebuilds the send queue now when this PC holds the lease; a no-op otherwise. */
   requeue(spaceKey: string): Promise<void>;
+  /** Synchronizes data and inbox without running a send tick. */
+  synchronize?(spaceKey: string): Promise<void>;
   forecastConfigs?(mailbox: string): SpaceConfig[];
   sendNow?(spaceKey: string, issueKey: string, kind: TemplateKind, confirmation: string, test: boolean): Promise<TickResult>;
   /** Rebuilds the whole runtime after a setup change (Jira, mailboxes, space preparation). */

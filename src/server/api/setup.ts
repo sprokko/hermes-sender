@@ -1,9 +1,11 @@
+import { readActivity } from '../jira/activity.js';
+import { parseLead } from '../jira/leads.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { MailboxLocalSchema } from '../config/local-settings.js';
 import { applySpaceSetup, mergeManagedFields, planSpaceSetup } from '../jira/setup.js';
-import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
+import { findConfigIssue, readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
 import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { SCHEDULE_ZONE } from '../scheduler/calendar.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
@@ -137,6 +139,30 @@ export const setupRoutes =
     app.get('/setup/spaces/:key/plan', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
       return { plan: await planSpaceSetup(deps.jira(), key) };
+    });
+
+    app.post('/setup/spaces/:key/connect-existing', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const body = parse(z.strictObject({ confirm: z.literal(true), configIssueKey: z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/),
+        company: z.string().min(1), mailbox: z.email(), defaultLanguage: z.string().regex(/^[a-z]{2}$/), fieldMap: fieldMapSchema,
+      }), req.body);
+      if (!body.configIssueKey.startsWith(`${key}-`)) throw new HttpError(400, 'wrong-project', 'La scheda di configurazione deve appartenere al progetto');
+      const settings = deps.settings.load();
+      if (!settings.mailboxes.some((m) => m.address.toLowerCase() === body.mailbox.toLowerCase())) throw new HttpError(409, 'mailbox-not-local', 'Configura prima la casella su questo PC');
+      const client = deps.jira();
+      await client.getSpace(key);
+      const existingKey = await findConfigIssue(client, key);
+      if (existingKey && existingKey !== body.configIssueKey) throw new HttpError(409, 'config-exists', `Usare la scheda di configurazione già presente: ${existingKey}`);
+      const available = await client.projectFieldIds(key);
+      if (Object.values(body.fieldMap).some((id) => !available.has(id))) throw new HttpError(400, 'unavailable-field', 'Uno dei campi selezionati non è disponibile nel progetto Jira');
+      const old = await readSpaceConfig(client, key);
+      const cfg = spaceConfigSchema.parse({ ...old, ...body, spaceKey: key, preparationMode: 'jira', paused: true, offer: old?.offer ?? '' });
+      const issue = await client.getIssue(body.configIssueKey, Object.values(cfg.fieldMap));
+      if (parseLead(key, issue.key, issue.fields, cfg) || (await readActivity(client, issue.key)).length) throw new HttpError(409, 'lead-as-config', 'La scheda contiene dati o storico di un lead: usare una scheda di configurazione dedicata');
+      await client.addLabels(body.configIssueKey, ['lead-outreach-config']);
+      await writeSpaceConfig(client, key, cfg);
+      await deps.runtime.reload();
+      return { ok: true, config: cfg };
     });
 
     app.post('/setup/spaces/:key/apply', async (req) => {

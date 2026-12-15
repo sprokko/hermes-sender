@@ -23,6 +23,8 @@ export interface Lead {
   followup1Body?: string;
   followup2Body?: string;
   emailSubject?: string;
+  commercialStatus?: { id: string; name: string };
+  jiraUpdatedAt?: string;
   status: OutreachStatus;
   nextSendAt?: string;
   threadIds: string[];
@@ -66,6 +68,9 @@ export function parseLead(spaceKey: string, issueKey: string, fields: Record<str
     const v = get(id);
     if (v !== undefined) (lead as unknown as Record<string, unknown>)[prop] = v;
   }
+  const commercial = fields.status as { id?: string; name?: string } | undefined;
+  if (commercial?.id && commercial.name) lead.commercialStatus = { id: commercial.id, name: commercial.name };
+  if (typeof fields.updated === 'string') lead.jiraUpdatedAt = fields.updated;
   const next = get(map.nextSendAt);
   for (const prop of ['emailBody', 'followup1Body', 'followup2Body', 'emailSubject'] as const) {
     try {
@@ -126,7 +131,7 @@ export async function syncLeads(
   const fieldIds = [
     map.email, map.firstName, map.lastName, map.company, map.language, map.country, map.source,
     map.outreachStatus, map.nextSendAt, map.threadIds,
-    map.emailBody, map.followup1Body, map.followup2Body,
+    map.emailBody, map.followup1Body, map.followup2Body, map.emailSubject,
   ].filter((id): id is string => id !== undefined);
   const jql = `project = "${cfg.spaceKey}" AND (labels is EMPTY OR labels != ${CONFIG_LABEL})`;
 
@@ -137,7 +142,7 @@ export async function syncLeads(
   const now = new Date().toISOString();
   const leads: Lead[] = [];
   const excerpt = (body?: string) => body?.split(/\r?\n/).filter((line) => line.trim()).slice(0, 2).join('\n').slice(0, 500);
-  for await (const issue of client.search(jql, [...fieldIds, 'labels'])) {
+  for await (const issue of client.search(jql, [...fieldIds, 'labels', 'status', 'updated'])) {
     const labels = issue.fields.labels;
     if (Array.isArray(labels) && labels.includes(CONFIG_LABEL)) continue;
     const lead = parseLead(cfg.spaceKey, issue.key, issue.fields, cfg);
@@ -172,6 +177,8 @@ export async function syncLeads(
         followup1: excerpt(lead.followup1Body),
         followup2: excerpt(lead.followup2Body),
       } : null,
+      commercialStatus: lead.commercialStatus ?? null,
+      jiraUpdatedAt: lead.jiraUpdatedAt ?? null,
       updatedAt: now,
     };
     db.insert(leadsCache).values(row).onConflictDoUpdate({ target: leadsCache.issueKey, set: row }).run();
@@ -213,16 +220,6 @@ export async function setLeadStatus(
       })
       .where(eq(leadsCache.issueKey, issueKey))
       .run();
-  }
-  const transitionId = cfg.workflowTransitions?.[status];
-  if (transitionId) {
-    try {
-      const transitions = await client.availableTransitions(issueKey);
-      if (transitions.some((transition) => transition.id === transitionId)) await client.transitionIssue(issueKey, transitionId);
-    } catch (error) {
-      // The Outreach state is already committed, including SMTP claims. A workflow error cannot undo it.
-      console.warn(`${issueKey}: transizione Jira ${transitionId} non applicata`, error instanceof Error ? error.message : '');
-    }
   }
 
 }

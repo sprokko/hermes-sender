@@ -1,10 +1,11 @@
+import { firstApprovalValid, isFirstContactCandidate } from '../jira/lead-safety.js';
 import { DateTime } from 'luxon';
 import { readSchedule } from '../scheduler/controls.js';
 import { buildQueueRows, effectiveDue, kindForStatus, leadsFromCache, orderItems, stepControl, type QueueRow } from '../scheduler/queue.js';
 import { forecast } from '../scheduler/forecast.js';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
-import type { OutreachStatus } from '../jira/leads.js';
+import { parseLead, type OutreachStatus } from '../jira/leads.js';
 import { leadsCache, queue } from '../db/schema.js';
 import { readSpaceConfig } from '../jira/space-config.js';
 import { nowOf, type ApiDeps } from './deps.js';
@@ -25,14 +26,31 @@ export async function readQueue(deps: ApiDeps, spaceKey: string, includeLeadStat
     return here ? local : [
       ...local.filter((row) => row.kind === 'reply'),
       ...buildQueueRows(leadsFromCache(deps.db, key), now).map((row) => ({
-        ...row, id: nextPlanningId--, payload: null, retryAt: null, state: 'pending' as const,
+        ...row, id: nextPlanningId--, payload: row.payload ?? null, retryAt: null, state: 'pending' as const,
       })),
     ];
   }
-  const rows = rowsOf(spaceKey, state.heldByThisPc || !cfg);
+  let rows = rowsOf(spaceKey, state.heldByThisPc || !cfg);
   const leads = new Map(
     deps.db.select().from(leadsCache).where(eq(leadsCache.spaceKey, spaceKey)).all().map((row) => [row.issueKey, row]),
   );
+  const firstApprovals = new Map<string, boolean>();
+  const firstCandidates = new Set<string>();
+  if (cfg?.preparationMode === 'jira') {
+    for (const row of leads.values()) {
+      if (await isFirstContactCandidate(client, cfg, { issueKey: row.issueKey, status: row.outreachStatus as OutreachStatus, threadIds: row.threadMessageIds ?? [] })) firstCandidates.add(row.issueKey);
+    }
+  }
+  if (cfg?.preparationMode === 'jira' && cfg.requireFirstApproval) {
+    for (const row of leads.values()) {
+      if (!firstCandidates.has(row.issueKey)) continue;
+      const issue = await client.getIssue(row.issueKey, Object.values(cfg.fieldMap));
+      const lead = parseLead(spaceKey, row.issueKey, issue.fields, cfg);
+      const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === cfg.mailbox.toLowerCase());
+      firstApprovals.set(row.issueKey, lead !== null && await firstApprovalValid(client, cfg, lead, sender?.displayName ?? ''));
+    }
+    rows = rows.filter((row) => row.kind !== 'first' || firstApprovals.get(row.issueKey) === true);
+  }
   const otherConfigs = cfg ? (deps.runtime.forecastConfigs?.(cfg.mailbox) ?? []).filter((entry) => entry.spaceKey !== spaceKey) : [];
   const relatedResults = await Promise.allSettled(otherConfigs.map(async (other) => {
     const [otherState, schedule] = await Promise.all([deps.runtime.state(other.spaceKey), readSchedule(client, other.spaceKey)]);
@@ -52,6 +70,8 @@ export async function readQueue(deps: ApiDeps, spaceKey: string, includeLeadStat
       const kind = kindForStatus((row.outreachStatus ?? 'da contattare') as OutreachStatus);
       return {
         issueKey: row.issueKey,
+        nextKind: firstCandidates.has(row.issueKey) ? 'first' : kind && kind !== 'close' ? kind : null,
+        firstApproved: firstApprovals.get(row.issueKey) ?? true,
         jiraUrl: client.issueUrl(row.issueKey),
         excerpt: cfg?.preparationMode === 'jira' && kind && kind !== 'close' ? row.jiraExcerpt?.[kind] ?? null : null,
         suspended: controls.get(row.issueKey)?.suspended === true,

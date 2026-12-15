@@ -18,6 +18,7 @@ import { HealthLoop, type Scheduler } from './health/loop.js';
 import { HealthService } from './health/service.js';
 import { createSmtpVerifier } from './health/smtp-verify.js';
 import { JiraClient } from './jira/client.js';
+import { syncCommercial } from './jira/commercial.js';
 import { syncLeads } from './jira/leads.js';
 import { readSpaceConfig, writeSpaceConfig } from './jira/space-config.js';
 import { type SpaceConfig, type TemplateKind } from '../shared/schemas.js';
@@ -102,6 +103,7 @@ export class Runtime implements SpaceControl {
   private fingerprint = '';
   private readonly entries = new Map<string, SpaceEntry>();
   private inbox: InboxLoop | undefined;
+  private readonly synchronizing = new Set<string>();
   private timers: unknown[] = [];
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly busy = new Set<string>();
@@ -673,6 +675,7 @@ ${token}` : '';
   }
 
   private async sendTick(entry: SpaceEntry): Promise<void> {
+    if (this.synchronizing.has(entry.space.cfg.spaceKey)) return;
     if (entry.sending) return;
     const run = entry.send.tick(this.now());
     entry.sending = run;
@@ -709,6 +712,7 @@ ${token}` : '';
     await this.syncSpaces();
     for (const entry of this.entries.values()) {
       await this.syncOne(entry);
+      if (entry.held) for (const warning of await syncCommercial(this.requireServices().client, this.opts.db, entry.space.cfg)) this.warn(warning);
       if (entry.held && entry.ready) await entry.send.rebuild(this.now());
     }
   }
@@ -819,6 +823,7 @@ ${token}` : '';
 
   async sendNow(spaceKey: string, issueKey: string, kind: TemplateKind, confirmation: string, test: boolean) {
     const entry = this.entries.get(spaceKey);
+    if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'busy', 'Sincronizzazione Jira in corso');
     if (!entry?.held || !entry.ready || this.stopped) throw new HttpError(409, 'lease-required', 'Invia dal PC titolare del progetto');
     if (entry.sending) throw new HttpError(409, 'busy', 'Invio già in elaborazione. Riprova tra poco.');
     const run = entry.send.sendNow(spaceKey, issueKey, kind, confirmation, this.now(), test);
@@ -831,6 +836,26 @@ ${token}` : '';
     } finally {
       if (entry.sending === run) entry.sending = undefined;
     }
+  }
+
+  async synchronize(spaceKey: string): Promise<void> {
+    if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'sync-busy', 'Sincronizzazione già in corso');
+    this.synchronizing.add(spaceKey);
+    try {
+      const entry = this.entries.get(spaceKey);
+      if (entry?.sending) await entry.sending;
+      await this.refreshSpace(spaceKey);
+      const cfg = await readSpaceConfig(this.requireServices().client, spaceKey);
+      if (!cfg) throw new HttpError(404, 'space-not-configured', 'Progetto non configurato');
+      await syncLeads(this.requireServices().client, cfg, this.opts.db);
+      if (entry?.held && this.inbox) {
+        const result = await this.inboxSerial(() => this.inbox!.runOnce(cfg.mailbox));
+        if (result.warnings.length) throw new Error('Aggiornamento conversazioni incompleto: controllare IMAP');
+        const warnings = await syncCommercial(this.requireServices().client, this.opts.db, cfg);
+        if (warnings.length) throw new HttpError(409, 'commercial-sync-pending', warnings.join(' '));
+      }
+      await this.requeue(spaceKey);
+    } finally { this.synchronizing.delete(spaceKey); }
   }
 
   async requeue(spaceKey: string): Promise<void> {

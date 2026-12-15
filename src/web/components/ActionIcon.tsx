@@ -2,6 +2,10 @@ import type { ReactNode } from 'react';
 
 // Lucide icon paths (ISC). Kept inline with the other interface icons.
 const paths: Record<string, ReactNode> = {
+  refresh: <><path d="M20 7a9 9 0 1 0 1 8M20 3v5h-5" /></>,
+  edit: <><path d="m16 3 5 5-12 12-6 1 1-6Z M14 5l5 5" /></>,
+  approve: <><circle cx="12" cy="12" r="10" /><path d="m7 12 3 3 7-7" /></>,
+  conversation: <path d="M21 11a9 9 0 0 1-9 9H3l2-4a9 9 0 1 1 16-5Z" />,
   grip: <><circle cx="9" cy="5" r="1" /><circle cx="9" cy="12" r="1" /><circle cx="9" cy="19" r="1" /><circle cx="15" cy="5" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="15" cy="19" r="1" /></>,
   send: <><path d="M22 2 7 17" /><path d="M22 2 15 22l-4-9-9-4Z" /></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18M12 14v4m-2-2h4" /></>,
