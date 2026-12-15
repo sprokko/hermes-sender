@@ -8,7 +8,7 @@ namespace HermesSender;
 internal static class Program
 {
     private static readonly Uri LocalUrl = new("http://127.0.0.1:4780/");
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
 
     [STAThread]
     private static void Main()
@@ -65,6 +65,7 @@ internal static class Program
         private readonly ToolStripMenuItem autostartItem = new("Avvia con Windows");
         private readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 10_000 };
         private Process? launcher;
+        private readonly SemaphoreSlim lifecycle = new(1, 1);
         private bool closing;
 
         public TrayContext()
@@ -98,7 +99,14 @@ internal static class Program
 
         private async Task StartAsync()
         {
-            if (!await IsReadyAsync())
+            await lifecycle.WaitAsync();
+            try { await StartCoreAsync(); }
+            finally { lifecycle.Release(); }
+        }
+
+        private async Task StartCoreAsync()
+        {
+            if (!await IsReadyAsync() && launcher?.HasExited != false)
             {
                 var executable = Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe");
                 var script = Path.Combine(AppContext.BaseDirectory, "launcher.mjs");
@@ -108,14 +116,28 @@ internal static class Program
                     return;
                 }
 
-                launcher = Process.Start(new ProcessStartInfo(executable)
+                var start = new ProcessStartInfo(executable)
                 {
                     ArgumentList = { script },
                     WorkingDirectory = AppContext.BaseDirectory,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden,
-                });
+                };
+                // Installed startup must not inherit development/mock flags or a different API port.
+                start.Environment["PORT"] = "4780";
+                start.Environment["HERMES_SENDER_HOME"] = AppContext.BaseDirectory;
+                foreach (var name in new[] { "MOCK", "HERMES_SENDER_DEV", "NODE_OPTIONS", "NODE_PATH" }) start.Environment.Remove(name);
+                var logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "hermes-sender", "logs");
+                Directory.CreateDirectory(logDir);
+                var logFile = Path.Combine(logDir, $"launcher-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.log");
+                start.RedirectStandardOutput = true; start.RedirectStandardError = true;
+                launcher = new Process { StartInfo = start };
+                var logLock = new object();
+                void Log(string? line) { if (line is not null) { lock (logLock) File.AppendAllText(logFile, line + Environment.NewLine); } }
+                launcher.OutputDataReceived += (_, e) => Log(e.Data);
+                launcher.ErrorDataReceived += (_, e) => Log(e.Data);
+                launcher.Start(); launcher.BeginOutputReadLine(); launcher.BeginErrorReadLine();
             }
 
             for (var attempt = 0; attempt < 90 && !closing; attempt++)
@@ -208,14 +230,21 @@ internal static class Program
 
         private async Task RestartAsync()
         {
-            if (!await StopAsync()) { ShowError("Arresto sicuro non riuscito; servizio lasciato attivo."); return; }
-            launcher?.Dispose();
-            launcher = null;
-            await StartAsync();
+            await lifecycle.WaitAsync();
+            try
+            {
+                if (!await StopAsync()) { ShowError("Arresto sicuro non riuscito; servizio lasciato attivo."); return; }
+                launcher?.Dispose(); launcher = null;
+                await StartCoreAsync();
+            }
+            finally { lifecycle.Release(); }
         }
 
         private async Task ExitAsync()
         {
+            await lifecycle.WaitAsync();
+            try
+            {
             closing = true;
             if (!await StopAsync())
             {
@@ -228,6 +257,8 @@ internal static class Program
             icon.Dispose();
             launcher?.Dispose();
             ExitThread();
+            }
+            finally { lifecycle.Release(); }
         }
 
         private void ShowError(string message) => icon.ShowBalloonTip(8_000, "hermes sender", message, ToolTipIcon.Error);

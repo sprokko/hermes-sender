@@ -1,0 +1,16 @@
+hermes sender 1.4.2 - PROVA ISOLATA (commit applicazione 8507c0a)
+
+1. Installa e apri "hermes sender 1.4.2 - PROVA ISOLATA" dal menu Start.
+2. Si apre il browser su http://127.0.0.1:4782. Mantieni aperta la finestra della prova.
+3. Usa SOICOM / Tommaso Prova e il secondo progetto Hermes Casa per confrontare configurazioni differenti.
+4. Prova le icone nella riga e il pulsante "Scenari di prova" in alto. Da lì puoi creare altri lead, simulare un errore Jira o modificare una scheda Jira finta per verificare i conflitti.
+5. Chiudi la finestra della prova per arrestare solo il suo processo.
+
+La porta 4780, il programma stabile, il suo launcher, il suo database, le credenziali, le configurazioni e le programmazioni non vengono usati o modificati.
+Nome, cartella di installazione, identificativo e disinstallazione sono separati. Nessun avvio automatico, migrazione o aggiornamento software.
+SMTP, IMAP, DNS e Jira sono simulati; nessuna email reale viene inviata. Le connessioni in uscita del server sono bloccate.
+Gli invii simulati usano il motore originale e richiedono le conferme e i controlli previsti. L'orologio parte da un lunedì lavorativo simulato e avanza di otto minuti per ogni invio accettato.
+I lead finti sono ricreati a ogni avvio. I file SQLite temporanei e i log della prova restano separati e non vengono cancellati automaticamente.
+I log sono in %LOCALAPPDATA%\hermes-sender-review-1.4.2\logs.
+
+Non configurare caselle o credenziali reali nella prova. Il pacchetto non è una release stabile.

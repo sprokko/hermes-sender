@@ -822,6 +822,7 @@ ${token}` : '';
   }
 
   async sendNow(spaceKey: string, issueKey: string, kind: TemplateKind, confirmation: string, test: boolean) {
+    if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'sync-busy', 'Sincronizzazione in corso. Attendi prima di inviare.');
     const entry = this.entries.get(spaceKey);
     if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'busy', 'Sincronizzazione Jira in corso');
     if (!entry?.held || !entry.ready || this.stopped) throw new HttpError(409, 'lease-required', 'Invia dal PC titolare del progetto');

@@ -5,6 +5,7 @@ import { TEMPLATE_KINDS, STATUS_OPTIONS, type TemplateKind } from '../../shared/
 import { api, type EmailPreview, type ScheduleChange } from '../api';
 import { LeadEditor, LeadStatusInfo } from '../components/LeadEditor';
 import { ActionIcon } from '../components/ActionIcon';
+import { CommercialStatus } from '../components/CommercialStatus';
 import { Chip, StatusChip } from '../components/Badges';
 import { Dialog } from '../components/Dialog';
 import { Loaded } from '../components/Loaded';
@@ -164,7 +165,7 @@ export function Leads({ spaceKey }: { spaceKey: string }) {
               <span className="lead-grip" draggable={movable && !busy} title={movable ? 'Trascina per riordinare' : 'Lead non in coda'} onDragStart={() => setDrag(l.issueKey)} onDragEnd={() => setDrag(null)}><ActionIcon name="grip" /></span>{item?.position ?? '—'}</span></td>
             <td className="lead-identity" title={l.company ?? l.issueKey}><strong>{l.company ?? '—'}</strong><span className="muted small mono lead-subline">{l.issueKey}</span></td>
             <td className="lead-identity" title={l.email ?? ''}><span>{leadName({ ...l, email: null })}</span><span className="muted small lead-subline">{l.email ?? 'senza email'}</span></td>
-            <td><Chip plain>{l.commercialStatus?.name ?? 'Non disponibile'}</Chip></td>
+            <td><CommercialStatus spaceKey={spaceKey} issueKey={l.issueKey} status={l.commercialStatus} onSaved={() => done('Stato commerciale aggiornato in Jira. Nessuna email inviata.')} /></td>
             <td><div className="lead-state"><StatusChip status={l.status} /><LeadAction name="info" label={`Motivo stato ${l.issueKey}`} onClick={() => setInfo(l.issueKey)} /></div>{detail?.suspended && <span className="lead-subline"><Chip tone="warn" plain>Sospeso</Chip></span>}{firstEligible && detail?.firstApproved === false && <small className="muted lead-subline">Primo contatto da approvare</small>}</td>
             <td className="small">{item?.sendPaused ? <Chip tone="warn" plain>In pausa</Chip> : item?.scheduledAt ? fmtDateTime(item.scheduledAt) : l.nextSendAt ? fmtDateTime(l.nextSendAt) : kind && kind !== 'first' ? <span className="muted">Da programmare</span> : '—'}</td>
             <td className="small">{kind ? KIND_LABEL[kind] : '—'}</td>

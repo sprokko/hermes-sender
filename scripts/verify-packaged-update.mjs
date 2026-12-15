@@ -16,9 +16,10 @@ import { leadsCache, sendLog, inboundLog, mailboxState, jobs, queue } from '../d
 assert.equal(process.platform, 'win32', 'Run on the Windows validation runner');
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Never run against a personal installation');
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
-const previousVersion = '1.4.0';
+const previousVersion = process.env.HERMES_TEST_PREVIOUS ?? '1.4.1';
+assert.ok(['1.4.0', '1.4.1'].includes(previousVersion));
 const migration = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8')).entries.at(-1);
-assert.equal(migration.tag, '0007_empty_madame_web', 'Reassess the stable SQLite fixture for newer migrations');
+assert.equal(migration.tag, '0009_tranquil_smiling_tiger', 'Reassess the stable SQLite fixture for newer migrations');
 const originalHash = '91bab48def3f18815b38ef833260ee5756c76a4407185a6ce76ca2fb164a3b11';
 const canonicalLauncher = readFileSync('launcher/launcher.mjs', 'utf8').replace(/\r\n/g, '\n');
 assert.equal(createHash('sha256').update(canonicalLauncher).digest('hex'), originalHash, 'Installed 1.4.0 updater source changed: reassess compatibility');
@@ -112,19 +113,26 @@ try {
   const snapshots = tables.map((table) => db.select().from(table).all());
   // Restore the 1.4.0 schema in this synthetic fixture before the packaged service ever opens it.
   db.$client.exec(`
-    DROP TABLE webhook_outbox;
+    DROP TABLE commercial_sync;
+    ALTER TABLE leads_cache DROP COLUMN commercial_status;
+    ALTER TABLE leads_cache DROP COLUMN jira_updated_at;
+    ALTER TABLE send_log DROP COLUMN body;
+    ALTER TABLE send_log DROP COLUMN finalization_pending;
+    DELETE FROM __drizzle_migrations WHERE created_at >= 1797277406572;
+    ${previousVersion === '1.4.0' ? `DROP TABLE webhook_outbox;
     DROP TABLE webhook_email_events;
     ALTER TABLE leads_cache DROP COLUMN jira_excerpt;
     ALTER TABLE queue DROP COLUMN retry_at;
     ALTER TABLE send_log DROP COLUMN subject;
-    DELETE FROM __drizzle_migrations WHERE created_at = ${migration.when};
+    DELETE FROM __drizzle_migrations WHERE created_at >= 1797236764741;` : ''}
   `);
   db.$client.close();
   const portServer = createServer();
   await listen(portServer);
-  const port = portServer.address().port;
+  const port = previousVersion === '1.4.1' ? 4780 : portServer.address().port;
   await close(portServer);
   const base = `http://127.0.0.1:${port}`;
+  if (previousVersion === '1.4.0') {
   writeFileSync(join(oldDir, 'package.json'), JSON.stringify({ type: 'module', version: previousVersion }));
   writeFileSync(join(oldDir, 'dist', 'server', 'index.js'), `
 import { createServer } from 'node:http';
@@ -137,8 +145,18 @@ server.listen(Number(process.env.PORT),'127.0.0.1');
 process.on('message', msg => { if(msg.type==='shutdown') server.close(()=>process.exit(0)); });
 process.on('disconnect',()=>process.exit(0));
 `);
+  } else {
+    const { execFileSync } = await import('node:child_process');
+    const originalZip = process.env.HERMES_STABLE_141_ZIP;
+    assert.ok(originalZip, 'Actual 1.4.1 package required');
+    execFileSync('7z', ['x', '-y', `-o${oldDir}`, originalZip], { stdio: 'ignore' });
+    assert.equal(JSON.parse(readFileSync(join(oldDir, 'package.json'), 'utf8')).version, '1.4.1');
+  }
   writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: previousVersion, previous: null, rejected: [] }));
-  launcher = createLauncher({ rootDir, dataDir, port,
+  const { pathToFileURL } = await import('node:url');
+  const original = previousVersion === '1.4.1' ? await import(pathToFileURL(join(oldDir, 'launcher/launcher.mjs')).href) : null;
+  const launch = previousVersion === '1.4.1' ? original.createLauncher : createLauncher;
+  launcher = launch({ rootDir, dataDir, port,
     env: { ...process.env, MOCK: '', PORT: String(port), HERMES_SENDER_HOME: rootDir, HERMES_SENDER_DATA_DIR: dataDir },
     releasesUrl: `http://127.0.0.1:${releases.address().port}/releases/latest`, checkOnStart: false, checkIntervalMs: 0,
     healthTimeoutMs: 30_000, healthIntervalMs: 100, shutdownTimeoutMs: 15_000, silentChild: true });
@@ -160,6 +178,9 @@ process.on('disconnect',()=>process.exit(0));
     return response.json();
   };
   assert.equal((await api('version')).version, version);
+  const home = await fetch(`${base}/`);
+  assert.equal(home.status, 200, 'Installed application UI must respond, not only API health');
+  assert.match(await home.text(), /<html|<!doctype html/i);
   const readyDeadline = Date.now() + 10_000;
   while (initialProjectReads === 0 && Date.now() < readyDeadline) await setTimeout(100);
   assert.ok(initialProjectReads > 0, 'Packaged runtime did not read synthetic Jira');
@@ -183,7 +204,7 @@ process.on('disconnect',()=>process.exit(0));
   assert.deepEqual(space.leaseHolder, { machineName: lease.machineName, expiresAt: lease.expiresAt });
   await launcher.stop(); launcher = undefined;
   const migrated = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'), { readOnly: true });
-  assert.ok(migrated.prepare('SELECT 1 FROM __drizzle_migrations WHERE created_at = ?').get(migration.when), 'The installed service did not apply the 1.4.1 migration');
+  assert.ok(migrated.prepare('SELECT 1 FROM __drizzle_migrations WHERE created_at = ?').get(migration.when), 'The installed service did not apply the 1.4.2 migration');
   migrated.close();
   const reopened = openDb(join(dataDir, 'hermes-sender.sqlite'));
   tables.forEach((table, i) => assert.deepEqual(reopened.select().from(table).all(), snapshots[i]));
@@ -195,7 +216,7 @@ process.on('disconnect',()=>process.exit(0));
   assert.deepEqual(mutations, [], 'Synthetic Jira configuration was modified');
   assert.equal(readdirSync(join(dataDir, 'backups')).length, 1);
   mkdirSync('reports', { recursive: true });
-  writeFileSync('reports/packaged-update.json', JSON.stringify({ from: previousVersion, to: version, platform: 'win-x64', result: 'passed',
+  writeFileSync(`reports/packaged-update-${previousVersion}.json`, JSON.stringify({ from: previousVersion, to: version, platform: 'win-x64', port, ui: 'HTTP 200', result: 'passed',
     trigger: 'POST /api/version/check', originalUpdaterSha256: originalHash, checksum: 'passed', backup: 'passed',
     settings: 'preserved', machine: 'preserved', jiraCredentials: 'preserved (synthetic)', ionosCredentials: 'preserved (synthetic)',
     mailboxes: 'preserved', jiraSpaces: 'preserved (simulated)', mappings: 'preserved', ai: 'preserved', templates: 'preserved', htmlSignature: 'preserved',

@@ -634,6 +634,21 @@ describe('Runtime: mailbox pause', () => {
 });
 
 describe('Jira content runtime without an AI provider', () => {
+  it('refuses a second synchronization and manual sends until the current Jira sync finishes', async () => {
+    const r = rig();
+    await r.runtime.start(); await r.runtime.idle();
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    let entered!: () => void;
+    const started = new Promise<void>((done) => { entered = done; });
+    server.use(http.get(`${BASE}/rest/api/3/issue/:key/properties/:property`, async () => { entered(); await gate; return HttpResponse.json({ value: testConfig() }); }));
+    const sync = r.runtime.synchronize('LO');
+    try {
+      await started;
+      await expect(r.runtime.synchronize('LO')).rejects.toMatchObject({ code: 'sync-busy' });
+      await expect(r.runtime.sendNow('LO', 'LO-1', 'first', 'a'.repeat(64), false)).rejects.toMatchObject({ code: 'sync-busy' });
+    } finally { release(); await sync.catch(() => {}); await r.runtime.stop(); }
+  });
   it('skips queued AI preparation when the project now uses Jira content', async () => {
     let aiStarted = 0;
     const h = rig({ extra: { makeAi: () => { aiStarted++; throw new Error('No AI installed'); } } });

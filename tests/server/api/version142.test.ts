@@ -63,6 +63,14 @@ describe('1.4.2 simulated SOICOM / Tommaso Prova and second project', () => {
     expect(await mock.deps.jira().getProperty('SOICOM-2', 'lead-outreach.first-approval')).toBeNull();
     expect(mock.deps.db.select().from(sendLog).all().filter((r) => r.issueKey === 'SOICOM-2')).toEqual([]);
   });
+  it('serializes competing commercial edits and rejects the second stale revision without sending', async () => {
+    const detail = (await request('GET', `${base}/edit`)).json;
+    const targets = detail.transitions.filter((t: { to?: { id: string } }) => t.to && t.to.id !== detail.lead.commercialStatus?.id).slice(0, 2);
+    const responses = await Promise.all(targets.map((t: { to: { id: string } }) => request('PUT', `${base}/edit`, { revision: detail.revision, commercialStatusId: t.to.id })));
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await readSchedule(mock.deps.jira(), 'SOICOM')).toHaveProperty('size', 0);
+    expect(mock.deps.db.select().from(sendLog).all().filter((r) => r.issueKey === 'SOICOM-2')).toEqual([]);
+  });
   it('approves new first contacts separately from AI replies, bound to the exact preview', async () => {
     const cfg = (await readSpaceConfig(mock.deps.jira(), 'SOICOM'))!;
     await mock.deps.jira().updateFields('SOICOM-2', { [cfg.fieldMap.nextSendAt]: '2027-01-20T09:00:00.000Z' });

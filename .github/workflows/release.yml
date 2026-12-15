@@ -5,6 +5,7 @@ on:
     branches:
       - feature/hermes-sender-foundation
       - feature/jira-precompiled-emails
+      - feature/hermes-sender-1.4.2
   workflow_dispatch:
     inputs:
       tag:
@@ -98,8 +99,40 @@ jobs:
       - name: Verify Windows metadata and silent installation
         shell: pwsh
         run: ./scripts/verify-windows-installer.ps1
-      - name: Upgrade installed 1.4.0 with the real Windows update package
-        run: node scripts/verify-packaged-update.mjs
+      - name: Start installed tray on 4780 and reject concurrent instances
+        shell: pwsh
+        run: ./scripts/verify-installed-startup.ps1
+      - name: Upgrade installed 1.4.1 on port 4780 with real Windows packages
+        shell: pwsh
+        run: |
+          $env:HERMES_STABLE_141_ZIP = Join-Path $env:RUNNER_TEMP 'hermes-sender-v1.4.1-win-x64.zip'
+          Invoke-WebRequest 'https://github.com/sprokko/hermes-sender/releases/download/v1.4.1/hermes-sender-v1.4.1-win-x64.zip' -OutFile $env:HERMES_STABLE_141_ZIP
+          if ((Get-FileHash $env:HERMES_STABLE_141_ZIP -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'eb3d1e930a8758463018a2a746c8d556674f4a4703294deb08fe9b14e26de2c9') { throw 'Stable 1.4.1 checksum mismatch' }
+          node scripts/verify-packaged-update.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:HERMES_TEST_PREVIOUS = '1.4.0'
+          node scripts/verify-packaged-update.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile isolated review installer
+        shell: pwsh
+        run: |
+          dotnet publish windows/review/hermes-sender-review.csproj -c Release -o windows/review/publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/stage-review.ps1
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' windows/review/installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash release/hermes-sender-1.4.2-prova-isolata-setup.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  hermes-sender-1.4.2-prova-isolata-setup.exe" | Set-Content release/hermes-sender-1.4.2-prova-isolata-setup.exe.sha256 -Encoding ascii
+          ./scripts/verify-review-installer.ps1
+      - name: Upload isolated review installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-isolated-review-1.4.2
+          path: |
+            release/hermes-sender-1.4.2-prova-isolata-setup.exe
+            release/hermes-sender-1.4.2-prova-isolata-setup.exe.sha256
+            windows/review/LEGGIMI.txt
+          retention-days: 14
       - name: Upload validation reports
         if: always()
         uses: actions/upload-artifact@v4

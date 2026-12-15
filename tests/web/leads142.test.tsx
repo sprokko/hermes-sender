@@ -27,6 +27,31 @@ function setup() {
 }
 
 describe('1.4.2 lead workflows', () => {
+  it('changes the commercial status from the row using live Jira transitions and a revision, without sending', async () => {
+    setup();
+    vi.spyOn(api, 'leadEdit').mockResolvedValue({ ...edit, fieldMap: edit.fieldMap as never, transitions: [{ id: 'transition-735', to: { id: 'status-810', name: 'Contratto firmato' } }] });
+    const save = vi.spyOn(api, 'saveLead').mockResolvedValue({ ok: true });
+    render(<Leads spaceKey="XX" />); await screen.findByText('Company 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Modifica stato commerciale Jira XX-1' }));
+    const select = await screen.findByLabelText('Transizione Jira');
+    fireEvent.change(select, { target: { value: 'status-810' } });
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Salva stato' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith('XX', 'XX-1', { revision: edit.revision, commercialStatusId: 'status-810' }));
+    expect(screen.queryByRole('button', { name: 'Conferma invio' })).toBeNull();
+  });
+  it('keeps a failed inline commercial edit visible and refuses to silently overwrite a Jira conflict', async () => {
+    setup();
+    vi.spyOn(api, 'leadEdit').mockResolvedValue({ ...edit, fieldMap: edit.fieldMap as never, transitions: [{ id: '21', to: { id: '37', name: 'Won' } }] });
+    vi.spyOn(api, 'saveLead').mockRejectedValue(new ApiError(409, 'jira-conflict', 'Jira è stato modificato dopo l’apertura.'));
+    render(<Leads spaceKey="XX" />); await screen.findByText('Company 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Modifica stato commerciale Jira XX-1' }));
+    fireEvent.change(await screen.findByLabelText('Transizione Jira'), { target: { value: '37' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salva stato' }));
+    await screen.findByRole('alert');
+    expect((screen.getByLabelText('Transizione Jira') as HTMLSelectElement).value).toBe('37');
+    expect(screen.getByRole('button', { name: 'Ricarica da Jira' })).toBeTruthy();
+  });
   it('shows separate states and every main action without a dropdown; explains disabled actions', async () => {
     setup(); render(<Leads spaceKey="XX" />); await screen.findByText('Company 2');
     expect(screen.getByRole('columnheader', { name: 'Stato commerciale Jira' })).toBeTruthy();

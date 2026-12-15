@@ -7,7 +7,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   {
     // Plain Node scripts (release packaging, launcher): no TypeScript to supply the Node globals.
-    files: ['scripts/**/*.mjs', 'launcher/**/*.mjs'],
+    files: ['scripts/**/*.mjs', 'launcher/**/*.mjs', 'windows/review/**/*.mjs'],
     languageOptions: {
       globals: { process: 'readonly', console: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', setInterval: 'readonly', clearInterval: 'readonly', fetch: 'readonly', URL: 'readonly', Buffer: 'readonly', AbortController: 'readonly' },
     },
