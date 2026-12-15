@@ -1,6 +1,6 @@
 /** IPC with the launcher (src: launcher/launcher.mjs). Without a parent channel (npm start, dev) everything here is a no-op. */
 
-export type LauncherMessage = { type: 'check-updates' };
+export type LauncherMessage = { type: 'check-updates' } | { type: 'quit' };
 
 /** True when this process was forked by the launcher and has an IPC channel to it. */
 export function hasLauncher(): boolean {
@@ -19,6 +19,9 @@ export function sendToLauncher(message: LauncherMessage): boolean {
 
 /** Asks the launcher to check for updates now. */
 export const requestUpdateCheck = (): boolean => sendToLauncher({ type: 'check-updates' });
+
+/** Asks the launcher to stop the server after its active work completes. */
+export const requestLauncherQuit = (): boolean => sendToLauncher({ type: 'quit' });
 
 /** Handles messages from the launcher: `{type:'shutdown'}` runs `onShutdown`; anything else is ignored. */
 export function handleLauncherMessage(message: unknown, onShutdown: () => void): void {

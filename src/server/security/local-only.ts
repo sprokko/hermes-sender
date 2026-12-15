@@ -4,13 +4,13 @@ import type { FastifyInstance } from 'fastify';
 export const VITE_DEV_PORT = 5173;
 
 /** Set to `1` by the `dev` and `dev:mock` scripts only. Nothing else (not NODE_ENV) enables the dev exception. */
-export const DEV_FLAG = 'LEAD_OUTREACH_DEV';
+export const DEV_FLAG = 'HERMES_SENDER_DEV';
 
 export interface LocalOnlyOptions {
   /** The port the app listens on. */
   port: number;
   /**
-   * Explicit dev mode (`LEAD_OUTREACH_DEV=1`): the Origin of the Vite dev server is accepted too. The Host is
+   * Explicit dev mode (`HERMES_SENDER_DEV=1`): the Origin of the Vite dev server is accepted too. The Host is
    * never relaxed: the Vite proxy uses `changeOrigin`, so the API always sees Host `127.0.0.1:{port}`.
    */
   dev: boolean;

@@ -1,5 +1,5 @@
 /*
- * Design tokens of Lead Outreach.
+ * Design tokens of hermes sender.
  *
  * Direction: a quiet desk tool, not a landing page. Warm paper grounds and ink-green as the only brand colour,
  * a tight type scale for dense lists, status colours that always travel with a word or an icon (never colour
@@ -7,23 +7,24 @@
  */
 :root {
   /* Surfaces */
-  --paper: #f3f1ea;
-  --surface: #fbfaf6;
-  --surface-2: #ebe8dd;
-  --surface-3: #e2ded0;
-  --line: #d8d3c4;
-  --line-strong: #b9b29d;
+  --paper: #f4f6f8;
+  --surface: #ffffff;
+  --surface-2: #e9edf1;
+  --surface-3: #dae1e8;
+  --line: #d1d9e1;
+  --line-strong: #aebac6;
 
   /* Ink (contrast on --paper: ink 14.8, ink-2 7.3, ink-3 4.9) */
-  --ink: #1b2320;
-  --ink-2: #44504a;
-  --ink-3: #5f6a64;
-  --ink-inverse: #fbfaf6;
+  --ink: #182b3d;
+  --ink-2: #425366;
+  --ink-3: #5b6d7f;
+  --ink-inverse: #ffffff;
+  --appbar: #182b3d;
 
   /* Brand: ink-green */
-  --accent: #0d5c4f;
-  --accent-strong: #094a40;
-  --accent-wash: #dbeae4;
+  --accent: #0876c7;
+  --accent-strong: #075b99;
+  --accent-wash: #deeffb;
   --on-accent: #ffffff;
 
   /* Status */
@@ -71,4 +72,27 @@
   /* Layout */
   --bar-h: 3.25rem;
   --content-max: 76rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #101923;
+    --surface: #172331;
+    --surface-2: #243444;
+    --surface-3: #304558;
+    --line: #33475b;
+    --line-strong: #5d7083;
+    --ink: #edf3fa;
+    --ink-2: #c5d0da;
+    --ink-3: #acbac8;
+    --ink-inverse: #101923;
+    --accent: #44a9ed;
+    --accent-strong: #83caff;
+    --accent-wash: #163f5d;
+    --on-accent: #091a2b;
+    --ok-wash: #183e31;
+    --warn-wash: #4a391d;
+    --bad-wash: #4a2427;
+    --info-wash: #1e3d59;
+  }
 }

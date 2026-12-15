@@ -37,6 +37,10 @@ export const fieldMapSchema = z.object({
   language: z.string().min(1).optional(),
   country: z.string().min(1).optional(),
   source: z.string().min(1).optional(),
+  emailBody: z.string().min(1).optional(),
+  followup1Body: z.string().min(1).optional(),
+  followup2Body: z.string().min(1).optional(),
+  emailSubject: z.string().min(1).optional(),
   outreachStatus: z.string().min(1),
   nextSendAt: z.string().min(1),
   threadIds: z.string().min(1),
@@ -75,12 +79,30 @@ export const emailStyleSchema = z.object({
 export type EmailStyle = z.infer<typeof emailStyleSchema>;
 export const DEFAULT_EMAIL_STYLE: EmailStyle = { font: 'arial', sizePx: 14, color: '#222222' };
 
+export const jiraContentSchema = z.object({
+  subjectMode: z.enum(['field', 'fixed']).default('field'),
+  fixedSubject: z.string().max(300).refine((value) => !/[\r\n]/.test(value), 'L’oggetto deve essere su una sola riga').default(''),
+  /** Literal footer configured by the operator; never translated by AI. */
+  optOutLine: z.string().min(1).max(2000).refine((value) => value.trim() !== '', 'Il testo di disiscrizione non può essere vuoto').default('Se non desidera ricevere altre comunicazioni, risponda a questa email scrivendo «disiscrivimi».'),
+});
+
 export const spaceConfigSchema = z.object({
   spaceKey: z.string().min(1),
   company: z.string().min(1),
   mailbox: z.email(),
   defaultLanguage: z.string().regex(/^[a-z]{2}$/),
   autoMode: z.boolean().default(false),
+  preparationMode: z.enum(['ai', 'jira']).default('ai'),
+  optOutFooter: z.string().trim().min(1).max(2000).optional(),
+  /** Commercial status IDs are discovered separately in every project. Only listed source states may advance automatically. */
+  commercialWorkflow: z.object({
+    targets: z.object({ first: z.string().optional(), followup1: z.string().optional(), followup2: z.string().optional() }),
+    automaticFromStatusIds: z.array(z.string()),
+    protectedStatusIds: z.array(z.string()),
+  }).optional(),
+  requireFirstApproval: z.boolean().default(true),
+  workflowTransitions: z.partialRecord(z.enum(STATUS_OPTIONS), z.string().regex(/^\d+$/)).optional(),
+  jiraContent: jiraContentSchema.default(() => jiraContentSchema.parse({})),
   /**
    * Lets an external AI (MCP) approve drafts of this space. Off by default: approving sends the email, so it
    * removes the human approval. Never settable through MCP; only from the settings page.
@@ -131,6 +153,7 @@ export type Template = z.infer<typeof templateSchema>;
 
 export const EVENT_TYPES = [
   'draft.created',
+  'email.sent',
   'conversation.needs_attention',
   'conversation.concluded',
   'lead.unsubscribed',

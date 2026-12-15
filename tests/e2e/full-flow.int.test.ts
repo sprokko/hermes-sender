@@ -1,3 +1,4 @@
+import { readThreadIds } from '../../src/server/jira/leads.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -225,9 +226,9 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
   beforeAll(async () => {
     server.listen({ onUnhandledFrame: 'error' });
     // A temporary data directory: the user's real one (settings, database, machine id) is never touched.
-    previousDataDir = process.env.LEAD_OUTREACH_DATA_DIR;
+    previousDataDir = process.env.HERMES_SENDER_DATA_DIR;
     dir = mkdtempSync(join(tmpdir(), 'lead-outreach-e2e-'));
-    process.env.LEAD_OUTREACH_DATA_DIR = dir;
+    process.env.HERMES_SENDER_DATA_DIR = dir;
     clock = DAY1;
 
     // Jira (msw): a prepared space with autoMode ON, templates for every kind, and the leads.
@@ -262,6 +263,8 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
       imapHost: '127.0.0.1',
       imapPort: 3143,
       firstUseDate: '2026-11-01',
+      spfMechanisms: ['include:_spf-eu.ionos.com'],
+      dkimSelectors: ['s1-ionos'],
     };
     saveSettings({ jira: { baseUrl: BASE, email: 'me@example.com' }, ai: { provider: 'claude' }, mailboxes: [mailbox] });
     const secrets = new MemorySecretStore();
@@ -293,8 +296,8 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     await app?.close();
     db?.$client.close();
     server.close();
-    if (previousDataDir === undefined) delete process.env.LEAD_OUTREACH_DATA_DIR;
-    else process.env.LEAD_OUTREACH_DATA_DIR = previousDataDir;
+    if (previousDataDir === undefined) delete process.env.HERMES_SENDER_DATA_DIR;
+    else process.env.HERMES_SENDER_DATA_DIR = previousDataDir;
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
@@ -348,7 +351,7 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
       expect(fake.find(key)!.fields[fieldMap.nextSendAt]).toBeTruthy();
       expect(await directions(key)).toEqual(['out']);
     }
-    expect(fake.find(annaKey)!.fields[fieldMap.threadIds]).toBe(firstToAnna.messageId);
+    expect(readThreadIds(fake.find(annaKey)!.fields[fieldMap.threadIds])).toEqual([firstToAnna.messageId]);
     expect(status(noEmailKey)).toBe('da contattare');
     expect(await directions(noEmailKey)).toEqual([]);
 

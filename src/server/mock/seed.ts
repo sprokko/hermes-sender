@@ -1,10 +1,11 @@
+import { seed142 } from './seed-142.js';
 import { randomBytes } from 'node:crypto';
 import type { SettingsStore } from '../api/deps.js';
 import type { Machine } from '../config/machine.js';
 import type { MemorySecretStore } from '../config/secrets.js';
 import { saveDraft } from '../conversations/drafts.js';
 import type { Db } from '../db/index.js';
-import { healthChecks, jobs, queue, uiSeen } from '../db/schema.js';
+import { healthChecks, jobs, queue, sendLog, uiSeen } from '../db/schema.js';
 import { logActivity } from '../jira/activity.js';
 import type { JiraClient } from '../jira/client.js';
 import { syncLeads } from '../jira/leads.js';
@@ -36,9 +37,17 @@ const FIELD_IDS = {
   nextSendAt: 'customfield_10011',
   threadIds: 'customfield_10012',
   draftState: 'customfield_10013',
+  emailBody: 'customfield_10014',
+  followup1Body: 'customfield_10015',
+  followup2Body: 'customfield_10016',
+  emailSubject: 'customfield_10017',
 };
 const T = 'com.atlassian.jira.plugin.system.customfieldtypes';
 const FIELD_DEFS: [string, string, string][] = [
+  [FIELD_IDS.emailBody, 'Prima email', `${T}:textarea`],
+  [FIELD_IDS.followup1Body, 'Primo follow-up', `${T}:textarea`],
+  [FIELD_IDS.followup2Body, 'Secondo follow-up', `${T}:textarea`],
+  [FIELD_IDS.emailSubject, 'Oggetto email', `${T}:textfield`],
   [FIELD_IDS.email, 'Email contatto', `${T}:textfield`],
   [FIELD_IDS.firstName, 'Nome', `${T}:textfield`],
   [FIELD_IDS.lastName, 'Cognome', `${T}:textfield`],
@@ -99,7 +108,7 @@ interface Lead {
 interface SpaceSpec {
   key: string;
   name: string;
-  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql' | 'signatureHtml' | 'emailStyle'> & {
+  config: Omit<SpaceConfig, 'fieldMap' | 'requireFirstApproval' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql' | 'signatureHtml' | 'emailStyle' | 'preparationMode' | 'jiraContent'> & {
     limits?: Record<string, unknown>;
     paused?: boolean;
   };
@@ -160,7 +169,7 @@ const HCASA_LEADS: Lead[] = [
       reply(4, 'Elena Rinaldi', 'Grazie, attendo il preventivo. Se possibile con consegna a gennaio.', 'Re: Una domanda per Rinaldi Casa'),
     ],
   },
-  { first: 'Davide', last: 'Conti', company: 'Conti Mobili', email: 'davide@contimobili.example', language: 'it', country: 'IT', source: 'Elenco camera di commercio', status: 'primo contatto inviato', thread: [first('Hermes Casa', 'Conti Mobili', 2, 'Tommaso', 'Hermes Casa')] },
+  { first: 'Davide', last: 'Conti', company: 'Conti Mobili', email: 'davide@contimobili.example', language: 'it', country: 'IT', source: 'Elenco camera di commercio', status: 'primo contatto inviato', nextSendAt: ahead(1, 10, 0), thread: [first('Hermes Casa', 'Conti Mobili', 2, 'Tommaso', 'Hermes Casa')] },
   { first: 'Sara', last: 'Moretti', company: 'Moretti Interni', email: 'sara.moretti@morettiinterni.example', language: 'it', country: 'IT', source: 'Fiera Milano 2026', status: 'follow-up 1', nextSendAt: ahead(3, 10, 0), thread: [first('Hermes Casa', 'Moretti Interni', 6, 'Tommaso', 'Hermes Casa'), follow('Hermes Casa', 'Moretti Interni', 2, 'Tommaso', 1)] },
   { first: 'Luca', last: 'Gallo', company: 'Gallo Arredamenti', email: 'luca@galloarredamenti.example', language: 'it', country: 'IT', source: 'Elenco camera di commercio', status: 'follow-up 2', thread: [first('Hermes Casa', 'Gallo Arredamenti', 14, 'Tommaso', 'Hermes Casa'), follow('Hermes Casa', 'Gallo Arredamenti', 10, 'Tommaso', 1), follow('Hermes Casa', 'Gallo Arredamenti', 3, 'Tommaso', 2)] },
   { first: 'Anna', last: 'Fontana', company: 'Fontana Home', email: 'anna.fontana@fontanahome.example', language: 'it', country: 'IT', source: 'Passaparola', status: 'nessuna risposta', thread: [first('Hermes Casa', 'Fontana Home', 25, 'Tommaso', 'Hermes Casa'), follow('Hermes Casa', 'Fontana Home', 21, 'Tommaso', 1), follow('Hermes Casa', 'Fontana Home', 15, 'Tommaso', 2)] },
@@ -251,7 +260,7 @@ function seedHealth(db: Db): void {
   ];
   // Green.
   const green = 'tommaso@hermescasa.example';
-  rows.push(...hard(green), CHECK(green, 'dmarc', 'ok', 'DMARC presente (p=quarantine)', at), CHECK(green, 'dnsbl:bl.spamcop.net', 'ok', 'Non in elenco', at), CHECK(green, 'bounce', 'ok', JSON.stringify({ sent7d: 84, bounced7d: 0, rate: 0 }), at));
+  rows.push(CHECK(green, 'smtp-ips', 'ok', '192.0.2.24, 192.0.2.25', at), ...hard(green), CHECK(green, 'dmarc', 'ok', 'DMARC presente (p=quarantine)', at), CHECK(green, 'dnsbl:bl.spamcop.net', 'ok', 'Non in elenco', at), CHECK(green, 'bounce', 'ok', JSON.stringify({ sent7d: 84, bounced7d: 0, rate: 0 }), at));
   // Red, but unblocked by hand: the bounce rate is over the pause threshold, then a person unblocked.
   const manual = 'francesco@hermeshr.example';
   rows.push(...hard(manual), CHECK(manual, 'dmarc', 'ok', 'DMARC presente (p=none)', at), CHECK(manual, 'bounce', 'fail', JSON.stringify({ sent7d: 139, bounced7d: 5, rate: 5 / 139 }), ago(1, 17, 40)), CHECK(manual, 'manual-unblock', 'ok', JSON.stringify({ bounced7d: 5 }), ago(1, 18, 2)));
@@ -299,13 +308,18 @@ export async function seedMock(w: MockWorld): Promise<void> {
 
   const store = new TemplateStore(client);
   for (const s of SPACES) {
-    const cfg = spaceConfigSchema.parse({ ...s.config, fieldMap: { ...FIELD_IDS } });
+    const cfg = spaceConfigSchema.parse({ ...s.config, fieldMap: { ...FIELD_IDS }, ...(s.key === 'HCASA' ? { preparationMode: 'jira' } : {}) });
     await writeSpaceConfig(client, s.key, cfg);
 
     for (const lead of s.leads) {
       const issue = jira.addIssue(s.key, lead.company, []);
       issue.fields = {
+        ...issue.fields,
         [FIELD_IDS.email]: lead.email,
+        [FIELD_IDS.emailSubject]: `Una proposta per ${lead.company}`,
+        [FIELD_IDS.emailBody]: `Buongiorno ${lead.first ?? lead.last ?? 'a voi'},\nle scrivo da ${cfg.company} per presentarle le nostre forniture.\n\nPosso inviarle il catalogo con le condizioni per la sua attività?`,
+        [FIELD_IDS.followup1Body]: `Buongiorno ${lead.first ?? lead.last ?? 'a voi'},\nriprendo la proposta di qualche giorno fa.\n\nPosso inviarle due esempi di prodotti per il suo assortimento?`,
+        [FIELD_IDS.followup2Body]: `Buongiorno ${lead.first ?? lead.last ?? 'a voi'},\nle scrivo un’ultima volta per lasciarle il mio recapito.\n\nSe il tema torna di attualità, resto a disposizione.`,
         ...(lead.first ? { [FIELD_IDS.firstName]: lead.first } : {}),
         ...(lead.last ? { [FIELD_IDS.lastName]: lead.last } : {}),
         [FIELD_IDS.company]: lead.company,
@@ -317,9 +331,18 @@ export async function seedMock(w: MockWorld): Promise<void> {
       };
       const mailboxAddress = cfg.mailbox;
       const ids: string[] = [];
+      let answered = false;
       for (const m of lead.thread ?? []) {
         const messageId = m.id ?? (m.dir === 'out' ? outId(s.domain) : `<reply-${randomBytes(6).toString('hex')}@${lead.email.split('@')[1]}>`);
-        if (m.dir === 'out' && messageId !== 'n/a') ids.push(messageId);
+        if (m.dir === 'in') answered = true;
+        if (m.dir === 'out' && messageId !== 'n/a' && !m.note) {
+          const kind = answered ? 'reply' : (['first', 'followup1', 'followup2'] as const)[Math.min(ids.length, 2)]!;
+          ids.push(messageId);
+          db.insert(sendLog).values({
+            spaceKey: s.key, issueKey: issue.key, mailbox: mailboxAddress, recipient: lead.email,
+            kind, messageId, subject: m.subject, sentAt: m.at, result: 'sent',
+          }).run();
+        }
         await logActivity(client, issue.key, { direction: m.dir, at: m.at, subject: m.subject, body: m.body, messageId, ...(m.note ? { note: m.note } : {}) });
       }
       if (ids.length > 0) issue.fields[FIELD_IDS.threadIds] = ids.join('\n');
@@ -380,7 +403,7 @@ export async function seedMock(w: MockWorld): Promise<void> {
   for (const s of SPACES) {
     for (const l of s.leads) {
       if (!l.nextSendAt) continue;
-      const kind = l.status === 'da contattare' ? 'first' : l.status === 'follow-up 1' ? 'followup1' : 'followup2';
+      const kind = l.status === 'da contattare' ? 'first' : l.status === 'primo contatto inviato' ? 'followup1' : 'followup2';
       db.insert(queue).values({ spaceKey: s.key, issueKey: keyOf(s.key, l.company), kind, dueAt: l.nextSendAt, payload: { mailbox: s.config.mailbox } }).run();
     }
   }
@@ -393,5 +416,6 @@ export async function seedMock(w: MockWorld): Promise<void> {
     { type: 'translate-templates', params: JSON.stringify({ spaceKey: 'STILO', fromLang: 'it', toLang: 'de' }), progress: 0, state: 'failed', error: 'nessun template di partenza', updatedAt: ago(0, 8, 15) },
   ]).run();
 
+  await seed142({ client, jira, db, machine, settings, secrets });
   seedHealth(db);
 }

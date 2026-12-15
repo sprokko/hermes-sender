@@ -223,6 +223,24 @@ export class JiraClient {
     return `/rest/api/3/issue/${encodeURIComponent(issueKey)}/properties/${encodeURIComponent(propKey)}`;
   }
 
+  issueUrl(issueKey: string): string {
+    return `${this.baseUrl}/browse/${encodeURIComponent(issueKey)}`;
+  }
+
+  async availableTransitions(issueKey: string): Promise<{ id: string; name?: string; to?: { id: string; name: string } }[]> {
+    const result = await this.json<{ transitions: { id: string; name?: string; to?: { id: string; name: string } }[] }>('GET', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`);
+    return result.transitions;
+  }
+
+  async projectStatuses(project: string): Promise<{ id: string; name: string }[]> {
+    const types = await this.json<{ statuses: { id: string; name: string }[] }[]>('GET', `/rest/api/3/project/${encodeURIComponent(project)}/statuses`);
+    return [...new Map(types.flatMap((type) => type.statuses).map((status) => [status.id, status])).values()];
+  }
+
+  async transitionIssue(issueKey: string, id: string): Promise<void> {
+    await this.request('POST', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/transitions`, { body: { transition: { id } } });
+  }
+
   async getProperty<T>(issueKey: string, propKey: string): Promise<T | null> {
     const res = await this.request('GET', this.propertyPath(issueKey, propKey), { allow404: true });
     if (res.status === 404) return null;
@@ -253,6 +271,29 @@ export class JiraClient {
 
   listFields(): Promise<JiraField[]> {
     return this.json('GET', '/rest/api/3/field');
+  }
+
+  /** Create metadata is project/issue-type scoped and does not require Jira administration. */
+  async projectFieldIds(projectKey: string): Promise<Set<string>> {
+    const base = `/rest/api/3/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes`;
+    const pages = async <T>(path: string): Promise<T[]> => {
+      const values: T[] = [];
+      for (let startAt = 0; ;) {
+        const page = await this.json<{ values?: T[]; issueTypes?: T[]; fields?: T[]; total?: number; isLast?: boolean }>('GET', `${path}?startAt=${startAt}&maxResults=100`);
+        const batch = page.values ?? page.issueTypes ?? page.fields ?? [];
+        values.push(...batch);
+        startAt += batch.length;
+        if (!batch.length || page.isLast === true || (page.total !== undefined && startAt >= page.total)) return values;
+        if (page.total === undefined && page.isLast === undefined) return values;
+      }
+    };
+    const types = await pages<{ id: string }>(base);
+    const ids = new Set<string>();
+    for (const type of types) {
+      const fields = await pages<{ fieldId: string }>(`${base}/${encodeURIComponent(type.id)}`);
+      for (const field of fields) ids.add(field.fieldId);
+    }
+    return ids;
   }
 
   createField(def: JiraFieldDefinition): Promise<JiraField> {

@@ -167,3 +167,20 @@ describe('setup routes', () => {
     });
   });
 });
+
+
+it('preparing an existing project again preserves content mode, signatures and all saved mappings', async () => {
+  const h = await makeHarness();
+  await h.inject('POST', '/api/setup/spaces/LO/apply', applyBody({ confirm: true }));
+  await h.inject('PUT', '/api/spaces/LO/config', { preparationMode: 'jira', signatureHtml: '<b>Existing signature</b>',
+    jiraContent: { subjectMode: 'fixed', fixedSubject: 'Saved subject' },
+    fieldMap: { firstName: 'customfield_existing_name', emailBody: 'customfield_51', followup1Body: 'customfield_52', followup2Body: 'customfield_53' },
+  });
+  const before = await readSpaceConfig(h.client, 'LO');
+  const result = await h.inject('POST', '/api/setup/spaces/LO/apply', applyBody({ confirm: true, fieldMap: { email: 'customfield_1' } }));
+  expect(result.status).toBe(200);
+  expect(result.json.config.fieldMap).toEqual(before!.fieldMap);
+  expect(result.json.config.preparationMode).toBe('jira');
+  expect(result.json.config.jiraContent).toEqual(before!.jiraContent);
+  expect(result.json.config.signatureHtml).toBe('<b>Existing signature</b>');
+});

@@ -26,6 +26,21 @@ export function Chip({ tone, children, plain }: { tone?: 'ok' | 'warn' | 'bad' |
   return <span className={`chip${tone ? ` chip-${tone}` : ''}${plain ? ' chip-plain' : ''}`}>{children}</span>;
 }
 
+/** Colour expresses the stage; unfamiliar project-specific names receive a stable palette colour. */
+export function CommercialChip({ name }: { name: string }) {
+  const normalized = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  const stages: Record<string, number> = {
+    oportunidad: 0, opportunita: 0, opportunity: 0, nuovo: 0, new: 0,
+    contactado: 1, contattato: 1, contacted: 1,
+    'follow-up 1': 2, 'follow-up 2': 3,
+    caliente: 4, caldo: 4, hot: 4,
+    'en negociacion': 5, 'in negoziazione': 5, negotiation: 5,
+    ganado: 6, vinto: 6, won: 6, perdido: 7, perso: 7, lost: 7,
+  };
+  const fallback = [...normalized].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 0) % 8;
+  return <span className={`chip chip-plain commercial-chip commercial-${stages[normalized] ?? fallback}`}>{name}</span>;
+}
+
 /** A number on a tab: what needs a person. Hidden when zero. */
 export function Count({ n, tone, label }: { n: number; tone?: 'bad' | 'quiet'; label: string }) {
   if (n <= 0) return null;

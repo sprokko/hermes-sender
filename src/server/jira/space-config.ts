@@ -5,7 +5,7 @@ import { readChunked, writeChunked } from './chunked-property.js';
 import { SPACE_KEY_RE, spaceConfigSchema, type SpaceConfig } from '../../shared/schemas.js';
 
 const CONFIG_LABEL = 'lead-outreach-config';
-const CONFIG_SUMMARY = '[Lead Outreach] Configurazione';
+const CONFIG_SUMMARY = '[hermes sender] Configurazione';
 const CONFIG_PROPERTY = 'lead-outreach.config';
 const EXCLUSIONS_PROPERTY = 'lead-outreach.exclusions';
 

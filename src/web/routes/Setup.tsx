@@ -1,11 +1,14 @@
+import { ExistingSpaceConnect } from '../components/ExistingSpaceConnect';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { api, type FieldMapping, type LocalSettingsView, type SetupPlan, type SpaceInfo } from '../api';
+import { api, ApiError, type FieldMapping, type LocalSettingsView, type SetupPlan, type SpaceInfo } from '../api';
 import { Chip } from '../components/Badges';
 import { Loaded } from '../components/Loaded';
 import { Notice } from '../components/Notice';
 import { errorText } from '../format';
 import { Link, navigate, path } from '../router';
 import { useAsync } from '../useAsync';
+import { JiraFieldCombobox } from '../components/JiraFieldCombobox';
+import { CONTENT_MAPPING_FIELDS } from '../components/JiraMapping';
 
 const STEPS = ['Jira', 'IA', 'Caselle', 'Spazi', 'Preparazione', 'Mappatura'] as const;
 
@@ -24,6 +27,7 @@ interface Props {
 export function Setup({ step: initial = 1 }: Props) {
   const settings = useAsync(() => api.settings(), []);
   const [step, setStep] = useState(Math.min(Math.max(initial, 1), STEPS.length));
+  const [jiraMode, setJiraMode] = useState(() => localStorage.getItem('hermes.setup.jira-mode') === 'true');
   const [choices, setChoices] = useState<Record<string, SpaceChoice>>({});
 
   const jiraOk = settings.data?.jira?.credentialsStored === true;
@@ -35,7 +39,7 @@ export function Setup({ step: initial = 1 }: Props) {
   return (
     <div className="page page-narrow">
       <header className="stack-sm" style={{ marginBottom: 'var(--s-5)' }}>
-        <h1>Configurazione</h1>
+        <h1><img src="/hermes-sender.webp" alt="" className="setup-logo" />Configurazione</h1>
         <p className="muted">Sei passi, uno alla volta. Ogni passo si salva da solo: puoi fermarti e riprendere quando vuoi.</p>
       </header>
       <ol className="steps" aria-label="Passi della configurazione">
@@ -56,11 +60,16 @@ export function Setup({ step: initial = 1 }: Props) {
         {(s) => (
           <>
             {step === 1 && <StepJira settings={s} onSaved={() => { settings.reload(); go(2); }} />}
-            {step === 2 && <StepAi settings={s} onSaved={() => { settings.reload(); go(3); }} onBack={() => go(1)} />}
+            {step === 2 && <StepAi settings={s} onSaved={(skip) => {
+              localStorage.setItem('hermes.setup.jira-mode', String(skip));
+              setJiraMode(skip);
+              settings.reload();
+              go(3);
+            }} onBack={() => go(1)} />}
             {step === 3 && <StepMailboxes settings={s} onChanged={settings.reload} onNext={() => go(4)} onBack={() => go(2)} />}
             {step === 4 && <StepSpaces settings={s} choices={choices} setChoices={setChoices} onNext={() => go(5)} onBack={() => go(3)} />}
             {step === 5 && <StepPlan choices={choices} onNext={() => go(6)} onBack={() => go(4)} />}
-            {step === 6 && <StepMapping choices={choices} onBack={() => go(5)} />}
+            {step === 6 && <StepMapping choices={choices} jiraMode={jiraMode} onBack={() => go(5)} />}
           </>
         )}
       </Loaded>
@@ -147,7 +156,7 @@ function StepJira({ settings, onSaved }: { settings: LocalSettingsView; onSaved:
 
 // ---------------------------------------------------------------------------------------------- 2. AI
 
-function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; onSaved: () => void; onBack: () => void }) {
+function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; onSaved: (skip: boolean) => void; onBack: () => void }) {
   const [provider, setProvider] = useState<'claude' | 'codex'>(settings.ai.provider);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<Awaited<ReturnType<typeof api.setup.aiTest>> | null>(null);
@@ -169,7 +178,7 @@ function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; on
     setError(null);
     try {
       await api.setAi(provider);
-      onSaved();
+      onSaved(false);
     } catch (err) {
       setError(err);
     } finally {
@@ -185,6 +194,7 @@ function StepAi({ settings, onSaved, onBack }: { settings: LocalSettingsView; on
         <>
           <button className="btn" onClick={onBack}>Indietro</button>
           <button className="btn" disabled={busy} onClick={() => void check()}>Verifica il comando</button>
+          <button className="btn" disabled={busy} onClick={() => onSaved(true)}>Continua senza IA (testi Jira)</button>
           <button className="btn btn-primary" disabled={busy} onClick={() => void save()}>Salva e continua</button>
         </>
       }
@@ -211,7 +221,7 @@ const verdict = (v: string) => (v === 'ok' ? 'riuscito' : v === 'fail' ? 'rifiut
 
 function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: LocalSettingsView; onChanged: () => void; onNext: () => void; onBack: () => void }) {
   const today = new Date().toISOString().slice(0, 10);
-  const [f, setF] = useState({ address: '', displayName: '', password: '', smtpHost: 'smtp.ionos.it', smtpPort: '465', imapHost: 'imap.ionos.it', imapPort: '993', firstUseDate: today });
+  const [f, setF] = useState({ address: '', displayName: '', password: '', smtpHost: 'smtp.ionos.it', smtpPort: '465', imapHost: 'imap.ionos.it', imapPort: '993', firstUseDate: today, spfMechanisms: '', dkimSelectors: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [tests, setTests] = useState<Record<string, MailboxTest | string>>({});
@@ -233,7 +243,7 @@ function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: Loca
     setError(null);
     try {
       const address = f.address.trim().toLowerCase();
-      await api.setup.addMailbox({ address, displayName: f.displayName.trim(), password: f.password, smtpHost: f.smtpHost, smtpPort: Number(f.smtpPort), imapHost: f.imapHost, imapPort: Number(f.imapPort), firstUseDate: f.firstUseDate });
+      await api.setup.addMailbox({ address, displayName: f.displayName.trim(), password: f.password, smtpHost: f.smtpHost, smtpPort: Number(f.smtpPort), imapHost: f.imapHost, imapPort: Number(f.imapPort), firstUseDate: f.firstUseDate, ...(f.spfMechanisms.trim() ? { spfMechanisms: f.spfMechanisms.split(/[\s,]+/).filter(Boolean) } : {}), ...(f.dkimSelectors.trim() ? { dkimSelectors: f.dkimSelectors.split(/[\s,]+/).filter(Boolean) } : {}) });
       setF({ ...f, address: '', displayName: '', password: '' });
       onChanged();
       await test(address);
@@ -246,7 +256,7 @@ function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: Loca
 
   return (
     <StepCard
-      title="3. Caselle IONOS"
+      title="3. Caselle email"
       intro="Per ogni casella: indirizzo, nome del mittente e password. La password va nel portachiavi e non si rivede più. La data di inizio serve al piano di riscaldamento."
       actions={
         <>
@@ -291,6 +301,8 @@ function StepMailboxes({ settings, onChanged, onNext, onBack }: { settings: Loca
           <div className="field"><label htmlFor="mb-smtpport">Porta SMTP</label><input id="mb-smtpport" className="input" inputMode="numeric" value={f.smtpPort} onChange={set('smtpPort')} /></div>
           <div className="field"><label htmlFor="mb-imap">Server IMAP</label><input id="mb-imap" className="input" value={f.imapHost} onChange={set('imapHost')} /></div>
           <div className="field"><label htmlFor="mb-imapport">Porta IMAP</label><input id="mb-imapport" className="input" inputMode="numeric" value={f.imapPort} onChange={set('imapPort')} /></div>
+          <div className="field"><label htmlFor="mb-spf">Autorizzazioni SPF del provider</label><input id="mb-spf" className="input" placeholder="include:_spf.provider.example" value={f.spfMechanisms} onChange={set('spfMechanisms')} /><span className="hint">Per caselle diverse da IONOS, indica i meccanismi SPF autorizzati dal provider, separati da spazi.</span></div>
+          <div className="field"><label htmlFor="mb-dkim">Selettori DKIM del provider</label><input id="mb-dkim" className="input" placeholder="selector1 selector2" value={f.dkimSelectors} onChange={set('dkimSelectors')} /><span className="hint">Per IONOS si mantengono i valori predefiniti. Gli altri provider richiedono i propri selettori.</span></div>
         </div>
         {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
         <div><button className="btn" type="submit" disabled={!ready || busy}>Aggiungi e prova</button></div>
@@ -377,7 +389,7 @@ function StepPlan({ choices, onNext, onBack }: { choices: Record<string, SpaceCh
       }
     >
       {keys.length === 0 && <Notice tone="warn">Nessuno spazio scelto: torna al passo 4.</Notice>}
-      {keys.map((k) => <PlanOf key={k} spaceKey={k} />)}
+      {keys.map((k) => <div key={k} className="stack-sm"><PlanOf spaceKey={k} /><ExistingSpaceConnect spaceKey={k} company={choices[k]!.company} mailbox={choices[k]!.mailbox} language={choices[k]!.language} /></div>)}
     </StepCard>
   );
 }
@@ -403,7 +415,7 @@ function PlanOf({ spaceKey }: { spaceKey: string }) {
                 Questi campi esistono con un tipo incompatibile: rinominali o eliminali in Jira. {p.conflicts.map((c) => `«${c.name}» (tipo ${c.existingType})`).join('; ')}.
               </Notice>
             )}
-            <p className="small muted">Verrà creata anche l’issue «[Lead Outreach] Configurazione», che tiene configurazione, template e lista di esclusione.</p>
+            <p className="small muted">Verrà creata anche l’issue «[hermes sender] Configurazione», che tiene configurazione, template e lista di esclusione.</p>
             <details>
               <summary>Passi da fare a mano in Jira</summary>
               <ul>{p.manualSteps.map((s) => <li key={s}>{s}</li>)}</ul>
@@ -425,15 +437,22 @@ const MAP_FIELDS: { key: keyof FieldMapping; label: string; required?: boolean; 
   { key: 'language', label: 'Lingua', hint: 'altrimenti campo «Outreach lingua»' },
   { key: 'country', label: 'Paese', hint: 'aiuta a capire la lingua' },
   { key: 'source', label: 'Provenienza', hint: 'altrimenti campo «Outreach provenienza»' },
+  ...CONTENT_MAPPING_FIELDS.map((f) => ({ ...f, hint: 'per la modalità testi precompilati in Jira' })),
 ];
 const GUESS: Record<string, RegExp> = {
   email: /e-?mail|posta/i, firstName: /^(nome|first.?name)$/i, lastName: /cognome|last.?name|surname/i,
   company: /azienda|company|ragione/i, language: /lingua|language/i, country: /paese|country|nazione/i, source: /provenienza|source|fonte/i,
 };
 
-function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>; onBack: () => void }) {
+function StepMapping({ choices, jiraMode, onBack }: { choices: Record<string, SpaceChoice>; jiraMode: boolean; onBack: () => void }) {
   const keys = useMemo(() => Object.entries(choices).filter(([, c]) => c.enabled).map(([k]) => k), [choices]);
-  const fields = useAsync(() => api.setup.fields(), []);
+  const fields = useAsync(async () => Object.fromEntries(await Promise.all(keys.map(async (k) => {
+    const [list, config] = await Promise.all([api.setup.fields(k), api.config(k).catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    })]);
+    return [k, { list, config }] as const;
+  }))), [keys.join(',')]);
   const [maps, setMaps] = useState<Record<string, Record<string, string>>>({});
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -442,12 +461,15 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
   // Suggest a field for each attribute from its name, once the list is there.
   useEffect(() => {
     if (!fields.data) return;
-    const guess: Record<string, string> = {};
-    for (const m of MAP_FIELDS) {
-      const found = fields.data.find((f) => !/^Outreach /.test(f.name) && GUESS[m.key]!.test(f.name));
-      if (found) guess[m.key] = found.id;
-    }
-    setMaps((cur) => Object.fromEntries(keys.map((k) => [k, { ...guess, ...cur[k] }])));
+    setMaps((cur) => Object.fromEntries(keys.map((k) => {
+      const guess: Record<string, string> = {};
+      const list = [...(fields.data![k]?.list ?? [])].sort((a, b) => Number(b.projectAvailable === true) - Number(a.projectAvailable === true));
+      for (const m of MAP_FIELDS) {
+        const found = list.find((f) => !/^Outreach /.test(f.name) && GUESS[m.key]?.test(f.name));
+        if (found) guess[m.key] = found.id;
+      }
+      return [k, { ...guess, ...fields.data![k]?.config?.fieldMap, ...cur[k] }];
+    })));
   }, [fields.data, keys.join(',')]);
 
   const complete = keys.length > 0 && keys.every((k) => maps[k]?.email);
@@ -457,9 +479,9 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
     const results: typeof outcome = {};
     for (const k of keys) {
       const c = choices[k]!;
-      const map = Object.fromEntries(Object.entries(maps[k] ?? {}).filter(([, v]) => v)) as unknown as FieldMapping;
+      const map = Object.fromEntries(MAP_FIELDS.map((m) => [m.key, maps[k]?.[m.key]]).filter(([, v]) => v)) as unknown as FieldMapping;
       try {
-        const res = await api.setup.apply(k, { confirm: true, company: c.company.trim(), mailbox: c.mailbox, defaultLanguage: c.language, fieldMap: map });
+        const res = await api.setup.apply(k, { confirm: true, company: c.company.trim(), mailbox: c.mailbox, defaultLanguage: c.language, ...(jiraMode ? { preparationMode: 'jira' as const } : {}), fieldMap: map });
         results[k] = { ok: true, text: 'Spazio pronto.', manual: res.manualSteps };
       } catch (err) {
         results[k] = { ok: false, text: errorText(err) };
@@ -493,17 +515,15 @@ function StepMapping({ choices, onBack }: { choices: Record<string, SpaceChoice>
                   {MAP_FIELDS.map((m) => (
                     <div className="field" key={m.key}>
                       <label htmlFor={`map-${k}-${m.key}`}>{m.label}{m.required ? ' *' : ''}</label>
-                      <select id={`map-${k}-${m.key}`} value={maps[k]?.[m.key] ?? ''} onChange={(e) => setMaps({ ...maps, [k]: { ...maps[k], [m.key]: e.target.value } })}>
-                        <option value="">{m.required ? 'Scegli un campo…' : 'Nessuno'}</option>
-                        {list.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.id})</option>)}
-                      </select>
+                      <JiraFieldCombobox id={`map-${k}-${m.key}`} label={m.label} value={maps[k]?.[m.key] ?? ''} fields={list[k]?.list ?? []} required={m.required ?? false}
+                        onChange={(v) => setMaps({ ...maps, [k]: { ...maps[k], [m.key]: v } })} />
                       <span className="hint">{m.hint}</span>
                     </div>
                   ))}
                 </div>
                 {outcome[k] && (
                   <Notice tone={outcome[k]!.ok ? 'ok' : 'bad'} live={outcome[k]!.ok} title={outcome[k]!.ok ? `Spazio ${k} pronto` : `Spazio ${k}: non riuscito`}>
-                    {outcome[k]!.text}
+                    {outcome[k]!.text} Puoi scegliere la modalità testi Jira nelle impostazioni dello spazio.
                     {outcome[k]!.manual && outcome[k]!.manual!.length > 0 && (
                       <details><summary>Ancora da fare a mano in Jira</summary><ul>{outcome[k]!.manual!.map((s) => <li key={s}>{s}</li>)}</ul></details>
                     )}

@@ -22,7 +22,8 @@ describe('webhook settings API', () => {
     expect(res.status).toBe(200);
     expect(res.json.webhooks).toEqual([]);
     expect(res.json.eventTypes).toContain('draft.created');
-    expect(res.json.eventTypes).toHaveLength(7);
+    expect(res.json.eventTypes).toContain('email.sent');
+    expect(res.json.eventTypes).toHaveLength(8);
   });
 
   it('creates a webhook disabled by default; the secret goes to the keyring and never comes back', async () => {

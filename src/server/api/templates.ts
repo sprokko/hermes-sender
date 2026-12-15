@@ -85,6 +85,7 @@ export const templateRoutes =
       const { key } = parse(spaceKeyParams, req.params);
       const body = parse(generateBody, req.body);
       const cfg = await requireConfig(deps.jira(), key);
+      if (cfg.preparationMode === 'jira') throw new HttpError(409, 'jira-content-mode', 'La modalità testi Jira non genera template con l’IA');
       const job = generateTemplates(key, {
         kind: body.kind,
         language: body.language,

@@ -1,3 +1,5 @@
+import type { SpaceConfig, TemplateKind } from '../../shared/schemas.js';
+import type { TickResult } from '../scheduler/sender.js';
 import type { AiLike } from '../ai/template-gen.js';
 import type { AiProvider } from '../ai/runner.js';
 import type { JobRunner } from '../ai/jobs.js';
@@ -60,6 +62,10 @@ export interface SpaceControl {
   refreshSpace(spaceKey: string): Promise<void>;
   /** Rebuilds the send queue now when this PC holds the lease; a no-op otherwise. */
   requeue(spaceKey: string): Promise<void>;
+  /** Synchronizes data and inbox without running a send tick. */
+  synchronize?(spaceKey: string): Promise<void>;
+  forecastConfigs?(mailbox: string): SpaceConfig[];
+  sendNow?(spaceKey: string, issueKey: string, kind: TemplateKind, confirmation: string, test: boolean): Promise<TickResult>;
   /** Rebuilds the whole runtime after a setup change (Jira, mailboxes, space preparation). */
   reload(): Promise<void>;
 }
@@ -76,7 +82,7 @@ export interface ApiDeps {
   makeJiraClient(baseUrl: string, email: string, token: string): Pick<JiraClient, 'myself' | 'listSpaces'>;
   checkAi(provider: AiProvider): Promise<{ ok: boolean; version?: string; error?: string }>;
   testMailbox(mailbox: MailboxLocal, password: string): Promise<MailboxTestResult>;
-  health: Pick<HealthService, 'status' | 'unblock'>;
+  health: Pick<HealthService, 'status' | 'unblock'> & Partial<Pick<HealthService, 'runDnsChecks'>>;
   jobs: Pick<JobRunner, 'enqueue' | 'get' | 'list'>;
   ai: AiLike;
   imapFor?: ImapFor;

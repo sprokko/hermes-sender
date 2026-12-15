@@ -8,6 +8,7 @@ import { Loaded } from './Loaded';
 import { Notice } from './Notice';
 
 export const EVENT_LABELS: Record<string, string> = {
+  'email.sent': 'Email accettata da SMTP',
   'draft.created': 'Bozza creata',
   'conversation.needs_attention': 'Conversazione che richiede attenzione',
   'conversation.concluded': 'Conversazione conclusa',

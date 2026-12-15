@@ -2,7 +2,7 @@ import * as nodeDns from 'node:dns/promises';
 import { DEFAULT_DKIM_SELECTORS, IONOS_SPF_INCLUDES } from './ionos.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'unknown';
-export type CheckName = 'mx' | 'spf' | 'dkim' | 'dmarc' | 'smtp' | `dnsbl:${string}`;
+export type CheckName = 'mx' | 'spf' | 'dkim' | 'dmarc' | 'smtp' | 'smtp-ips' | `dnsbl:${string}`;
 
 export interface Check {
   check: CheckName;
@@ -45,6 +45,7 @@ const joinTxt = (records: string[][]): string[] => records.map((chunks) => chunk
 export interface CheckDomainOptions {
   /** DKIM selectors for this mailbox; defaults to the IONOS ones. */
   dkimSelectors?: readonly string[];
+  spfMechanisms?: readonly string[];
 }
 
 async function checkMx(domain: string, resolver: DnsResolver): Promise<Check> {
@@ -54,13 +55,17 @@ async function checkMx(domain: string, resolver: DnsResolver): Promise<Check> {
   return { check: 'mx', status: 'ok', detail: r.value.map((m) => m.exchange).join(', ') };
 }
 
-async function checkSpf(domain: string, resolver: DnsResolver): Promise<Check> {
+async function checkSpf(domain: string, resolver: DnsResolver, mechanisms?: readonly string[]): Promise<Check> {
   const r = await lookup(() => resolver.resolveTxt(domain));
   if (r.kind === 'error') return { check: 'spf', status: 'unknown', detail: `SPF lookup failed (${r.code})` };
   const spf = r.kind === 'ok' ? joinTxt(r.value).filter((t) => /^v=spf1(\s|$)/i.test(t.trim())) : [];
   if (spf.length === 0) return { check: 'spf', status: 'fail', detail: 'no SPF record' };
   if (spf.length > 1) return { check: 'spf', status: 'fail', detail: 'multiple SPF records (invalid per RFC 7208)' };
   const record = spf[0]!.toLowerCase();
+  if (mechanisms !== undefined) {
+    const match = mechanisms.find((term) => record.split(/\s+/).includes(term.toLowerCase()));
+    return match ? { check: 'spf', status: 'ok', detail: match } : { check: 'spf', status: 'fail', detail: 'SPF does not authorize the configured sending mechanisms; configure the mailbox provider' };
+  }
   const include = IONOS_SPF_INCLUDES.find((i) => record.split(/\s+/).includes(`include:${i}`));
   if (include) return { check: 'spf', status: 'ok', detail: `include:${include}` };
   return { check: 'spf', status: 'fail', detail: `SPF has no IONOS include: ${spf[0]!.trim()}` };
@@ -96,10 +101,10 @@ export async function checkDomain(
   resolver: DnsResolver,
   options: CheckDomainOptions = {},
 ): Promise<Check[]> {
-  const selectors = options.dkimSelectors?.length ? options.dkimSelectors : DEFAULT_DKIM_SELECTORS;
+  const selectors = options.dkimSelectors ?? DEFAULT_DKIM_SELECTORS;
   return Promise.all([
     checkMx(domain, resolver),
-    checkSpf(domain, resolver),
+    checkSpf(domain, resolver, options.spfMechanisms),
     checkDkim(domain, resolver, selectors),
     checkDmarc(domain, resolver),
   ]);

@@ -67,7 +67,7 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
         body: summary,
         messageId: 'n/a',
         note: MCP_ACTIVITY_NOTE,
-        heading: '[Lead Outreach] Azione via IA esterna',
+        heading: '[hermes sender] Azione via IA esterna',
       });
       return {};
     } catch {

@@ -16,6 +16,7 @@ export function Loaded<T>({ state, children, what }: { state: Async<T>; children
   }
   return (
     <div className="stack-sm" aria-busy="true" aria-label={`Caricamento di ${what}`}>
+      <img src="/hermes-sender.webp" alt="" className="loading-logo" />
       <div className="skeleton" style={{ width: '40%' }} />
       <div className="skeleton" />
       <div className="skeleton" style={{ width: '75%' }} />

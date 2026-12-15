@@ -84,7 +84,12 @@ export const BUILTIN_OPT_OUT: Record<string, string> = {
 
 /** Appends the opt-out line after the body, separated by a blank line (text and HTML share it). */
 export function appendOptOut(text: string, line: string): string {
-  return `${text.trimEnd()}
-
-${line.trim()}`;
+  const footer = line.trim();
+  const normalize = (value: string) => value.replace(/\r\n?/g, '\n');
+  const escaped = normalize(footer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = `^[ \\t]*${escaped.replaceAll('\n', '\\r?\\n')}[ \\t]*(?=\\r?$)`;
+  const matches = [...text.matchAll(new RegExp(pattern, 'gm'))];
+  if (matches.length === 1 && text.slice(matches[0]!.index + matches[0]![0].length).trim() === '') return text;
+  const body = text.replace(new RegExp(pattern, 'gm'), '').trimEnd();
+  return body ? `${body}\n\n${footer}` : footer;
 }

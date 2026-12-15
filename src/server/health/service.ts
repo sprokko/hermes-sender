@@ -72,7 +72,11 @@ export class HealthService {
   /** DNS (MX/SPF/DKIM/DMARC) and DNSBL checks for one mailbox. */
   async runDnsChecks(mailbox: MailboxLocal, options: DnsRunOptions = {}): Promise<Check[]> {
     const domain = domainOf(mailbox.address);
-    const dns = await checkDomain(domain, this.resolver, { dkimSelectors: mailbox.dkimSelectors });
+    const ionos = /(^|\.)(ionos\.[a-z.]+|1and1\.[a-z.]+)$/.test(mailbox.smtpHost.toLowerCase());
+    const dns = await checkDomain(domain, this.resolver, {
+      dkimSelectors: mailbox.dkimSelectors ?? (ionos ? undefined : []),
+      spfMechanisms: mailbox.spfMechanisms ?? (ionos ? undefined : []),
+    });
     const ips = await lookup(() => this.resolver.resolve4(mailbox.smtpHost));
     const lists = options.spamhaus ? listsWithSpamhaus() : DEFAULT_LISTS;
     const bl = await checkDnsbl(domain, ips.kind === 'ok' ? ips.value : [], this.resolver, lists);
@@ -87,7 +91,11 @@ export class HealthService {
       status: smtp,
       detail: smtp === 'ok' ? 'SMTP login ok' : smtp === 'fail' ? 'SMTP login rejected' : 'SMTP connection could not be verified',
     };
-    const all: Check[] = [...dns, smtpCheck, ...bl];
+    const ipCheck: Check = {
+      check: 'smtp-ips', status: ips.kind === 'ok' && ips.value.length ? 'ok' : 'unknown',
+      detail: ips.kind === 'ok' && ips.value.length ? ips.value.join(', ') : 'Nessun indirizzo IPv4 verificato',
+    };
+    const all: Check[] = [...dns, smtpCheck, ipCheck, ...bl];
     for (const c of all) this.store(mailbox.address, domain, c.check, c.status, c.detail);
     this.observe(mailbox.address);
     return all;

@@ -380,10 +380,10 @@ describe('Runtime lease changes', () => {
     entries.get('LO')!.sending = held;
     let released = false;
     const done = r.runtime.releaseLease('LO').then((x) => ((released = true), x));
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(released).toBe(false); // waiting for the tick
-    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
-    finish();
+    try {
+      await expect.poll(() => r.scheduler.active(SEND_INTERVAL_MS), { timeout: 2_000, interval: 10 }).toHaveLength(0);
+      expect(released).toBe(false); // stopped scheduling, still waiting for the tick
+    } finally { finish(); }
     const res = await done;
     expect(res.ok).toBe(true);
     expect(real.properties.has('lead-outreach.lease')).toBe(false);
@@ -420,9 +420,7 @@ describe('Runtime lease changes', () => {
     let open!: () => void;
     r.gate.current = new Promise<void>((resolve) => (open = resolve));
     r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const leasePuts = r.requests.filter((q) => q.startsWith('PUT') && q.includes('/properties/lead-outreach.lease'));
-    expect(leasePuts).toHaveLength(2); // both spaces got their lease while the first activation is still waiting
+    await expect.poll(() => r.requests.filter((q) => q.startsWith('PUT') && q.includes('/properties/lead-outreach.lease')), { timeout: 2_000, interval: 10 }).toHaveLength(2); // both spaces got their lease while the first activation is still waiting
     open();
     await r.runtime.idle();
     await r.runtime.stop();
@@ -437,8 +435,7 @@ describe('Runtime lease changes', () => {
     let open!: () => void;
     r.gate.current = new Promise<void>((resolve) => (open = resolve));
     r.scheduler.active(INBOX_INTERVAL_MS)[0]!.fn(); // pass 1, blocked inside connect
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(r.log.filter((e) => e === 'imap.connect')).toHaveLength(1);
+    await expect.poll(() => r.log.filter((e) => e === 'imap.connect'), { timeout: 2_000, interval: 10 }).toHaveLength(1);
 
     // A second configured space appears: the loop is recreated and the new space activates (its own pass).
     const x = r.fake.addIssue('XX', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
@@ -486,8 +483,7 @@ describe('Runtime lease changes', () => {
     (r.runtime as unknown as { entries: Map<string, { sending: Promise<void> | undefined }> }).entries.get('LO')!.sending = held;
     const lease = r.fake.find('LO-1')!;
     const done = r.runtime.releaseLease('LO');
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(r.settings.current.handedOverSpaces).toEqual(['LO']);
+    await expect.poll(() => r.settings.current.handedOverSpaces, { timeout: 2_000, interval: 10 }).toEqual(['LO']);
     r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn(); // renewal fires during the wait
     await new Promise((resolve) => setTimeout(resolve, 50));
     finish();
@@ -634,5 +630,36 @@ describe('Runtime: mailbox pause', () => {
     await r.runtime.idle();
     expect(sends).toEqual(['anna@uno.example']);
     await r.runtime.stop();
+  });
+});
+
+describe('Jira content runtime without an AI provider', () => {
+  it('refuses a second synchronization and manual sends until the current Jira sync finishes', async () => {
+    const r = rig();
+    await r.runtime.start(); await r.runtime.idle();
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    let entered!: () => void;
+    const started = new Promise<void>((done) => { entered = done; });
+    server.use(http.get(`${BASE}/rest/api/3/issue/:key/properties/:property`, async () => { entered(); await gate; return HttpResponse.json({ value: testConfig() }); }));
+    const sync = r.runtime.synchronize('LO');
+    try {
+      await started;
+      await expect(r.runtime.synchronize('LO')).rejects.toMatchObject({ code: 'sync-busy' });
+      await expect(r.runtime.sendNow('LO', 'LO-1', 'first', 'a'.repeat(64), false)).rejects.toMatchObject({ code: 'sync-busy' });
+    } finally { release(); await sync.catch(() => {}); await r.runtime.stop(); }
+  });
+  it('skips queued AI preparation when the project now uses Jira content', async () => {
+    let aiStarted = 0;
+    const h = rig({ extra: { makeAi: () => { aiStarted++; throw new Error('No AI installed'); } } });
+    const issue = h.fake.issues.find((i) => i.properties.has('lead-outreach.config'))!;
+    issue.properties.set('lead-outreach.config', { ...(issue.properties.get('lead-outreach.config') as object), preparationMode: 'jira' });
+    await h.runtime.start();
+    try {
+      const id = h.runtime.jobs.enqueue({ type: 'generate-templates', params: { spaceKey: 'LO', kind: 'first', language: 'es', count: 20, brief: 'Synthetic offer' } });
+      await h.runtime.jobs.stop();
+      expect(h.runtime.jobs.get(id)?.state).toBe('done');
+      expect(aiStarted).toBe(0);
+    } finally { await h.runtime.stop(); }
   });
 });

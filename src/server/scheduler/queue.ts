@@ -1,8 +1,9 @@
-import { and, eq, inArray, lte } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { Db } from '../db/index.js';
 import { leadsCache, queue } from '../db/schema.js';
 import { STATUS_OPTIONS } from '../../shared/schemas.js';
+import type { ScheduleControls, ScheduleControl } from './controls.js';
 import type { Lead, OutreachStatus } from '../jira/leads.js';
 
 /** Lowest number is sent first: replies, then follow-ups, then first contacts. `close` sends nothing. */
@@ -105,11 +106,24 @@ export function leadsFromCache(db: Db, spaceKey: string): Lead[] {
  * are dropped. Overdue schedules (app closed for days) become due `now`: the backlog is never
  * recovered, today's limits apply. Leads whose follow-up has no schedule are left out.
  */
-export function rebuildQueue(db: Db, leads: Lead[], now: DateTime, drafts: ApprovedDraft[] = []): number {
-  const nowIso = iso(now);
-  const spaces = [...new Set([...leads.map((l) => l.spaceKey), ...drafts.map((d) => d.spaceKey)])];
-  const rows: (typeof queue.$inferInsert)[] = [];
+export function rebuildQueue(db: Db, leads: Lead[], now: DateTime, drafts: ApprovedDraft[] = [], spaceKeys: string[] = []): number {
+  const spaces = [...new Set([...spaceKeys, ...leads.map((lead) => lead.spaceKey), ...drafts.map((draft) => draft.spaceKey)])];
+  const rows = buildQueueRows(leads, now, drafts);
+  const retries = new Map((spaces.length ? db.select().from(queue).where(inArray(queue.spaceKey, spaces)).all() : [])
+    .filter((row) => row.retryAt && row.state === 'pending')
+    .map((row) => [`${row.issueKey}/${row.kind}`, row.retryAt]));
 
+  db.transaction((tx) => {
+    if (spaces.length > 0) tx.delete(queue).where(inArray(queue.spaceKey, spaces)).run();
+    for (const row of rows) row.retryAt = retries.get(`${row.issueKey}/${row.kind}`) ?? null;
+    if (rows.length > 0) tx.insert(queue).values(rows).run();
+  });
+  return rows.length;
+}
+
+export function buildQueueRows(leads: Lead[], now: DateTime, drafts: ApprovedDraft[] = []): (typeof queue.$inferInsert)[] {
+  const nowIso = iso(now);
+  const rows: (typeof queue.$inferInsert)[] = [];
   for (const d of drafts) {
     rows.push({ spaceKey: d.spaceKey, issueKey: d.issueKey, kind: 'reply', dueAt: nowIso, payload: { ...d } });
   }
@@ -125,34 +139,46 @@ export function rebuildQueue(db: Db, leads: Lead[], now: DateTime, drafts: Appro
         dueAt = iso(next);
       }
     }
-    rows.push({ spaceKey: lead.spaceKey, issueKey: lead.issueKey, kind, dueAt });
+    rows.push({ spaceKey: lead.spaceKey, issueKey: lead.issueKey, kind, dueAt, payload: { basisAt: lead.nextSendAt ?? null } });
   }
 
-  db.transaction((tx) => {
-    if (spaces.length > 0) tx.delete(queue).where(inArray(queue.spaceKey, spaces)).run();
-    if (rows.length > 0) tx.insert(queue).values(rows).run();
-  });
-  return rows.length;
+  return rows;
 }
 
-/** Pending items due at `now` for the given spaces, in send order (priority, then due time, then id). */
-export function dueItems(db: Db, spaceKeys: string[], now: DateTime): QueueRow[] {
+export function stepControl(kind: string, control?: ScheduleControl) {
+  return control?.steps?.[kind as keyof NonNullable<ScheduleControl['steps']>];
+}
+
+export function effectiveDue(row: QueueRow, control?: ScheduleControl): string {
+  const step = stepControl(row.kind, control);
+  const valid = !row.payload || !('basisAt' in row.payload) || step?.basisAt === undefined || step.basisAt === row.payload.basisAt;
+  const scheduled = (valid ? step?.dueAt : undefined) ?? row.dueAt;
+  return row.retryAt && row.retryAt > scheduled ? row.retryAt : scheduled;
+}
+
+export function orderItems(rows: QueueRow[], controls: ScheduleControls): QueueRow[] {
+  const ranks = new Map([...controls.values()].filter((row) => row.ranked).map((row, index) => [row.issueKey, index]));
+  return rows.sort((a, b) => {
+    const priority = (row: QueueRow) => row.kind === 'reply' ? -2 : row.kind === 'close' ? Infinity : ranks.get(row.issueKey) ?? controls.size + PRIORITY[row.kind as QueueKind];
+    return priority(a) - priority(b) ||
+      effectiveDue(a, controls.get(a.issueKey)).localeCompare(effectiveDue(b, controls.get(b.issueKey))) ||
+      a.id - b.id;
+  });
+}
+
+/** Pending items due at `now`, in the same order used by the forecast. */
+export function dueItems(db: Db, spaceKeys: string[], now: DateTime, controls: ScheduleControls = new Map()): QueueRow[] {
   if (spaceKeys.length === 0) return [];
-  const rows = db
-    .select()
-    .from(queue)
-    .where(and(inArray(queue.spaceKey, spaceKeys), eq(queue.state, 'pending'), lte(queue.dueAt, iso(now))))
-    .all();
-  return rows.sort(
-    (a, b) =>
-      PRIORITY[a.kind as QueueKind] - PRIORITY[b.kind as QueueKind] ||
-      (a.dueAt < b.dueAt ? -1 : a.dueAt > b.dueAt ? 1 : 0) ||
-      a.id - b.id,
-  );
+  const rows = db.select().from(queue)
+    .where(and(inArray(queue.spaceKey, spaceKeys), eq(queue.state, 'pending'))).all();
+  return orderItems(rows.filter((row) => {
+    const control = controls.get(row.issueKey);
+    return !control?.suspended && !stepControl(row.kind, control)?.paused && effectiveDue(row, control) <= iso(now);
+  }), controls);
 }
 
 export function postponeItem(db: Db, id: number, dueAt: DateTime): void {
-  db.update(queue).set({ dueAt: iso(dueAt), state: 'pending' }).where(eq(queue.id, id)).run();
+  db.update(queue).set({ dueAt: iso(dueAt), retryAt: iso(dueAt), state: 'pending' }).where(eq(queue.id, id)).run();
 }
 
 export function setItemState(db: Db, id: number, state: QueueRow['state']): void {

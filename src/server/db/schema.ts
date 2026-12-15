@@ -15,6 +15,9 @@ export const leadsCache = sqliteTable('leads_cache', {
   outreachStatus: text('outreach_status'),
   nextSendAt: text('next_send_at'),
   threadMessageIds: text('thread_message_ids', { mode: 'json' }).$type<string[]>(),
+  commercialStatus: text('commercial_status', { mode: 'json' }).$type<{ id: string; name: string }>(),
+  jiraUpdatedAt: text('jira_updated_at'),
+  jiraExcerpt: text('jira_excerpt', { mode: 'json' }).$type<Partial<Record<'first' | 'followup1' | 'followup2', string>>>(),
   updatedAt: text('updated_at').notNull(),
 });
 
@@ -25,8 +28,11 @@ export const sendLog = sqliteTable('send_log', {
   issueKey: text('issue_key').notNull(),
   recipient: text('recipient').notNull(),
   messageId: text('message_id').notNull().unique(),
-  kind: text('kind', { enum: ['first', 'followup1', 'followup2', 'reply'] }).notNull(),
+  kind: text('kind', { enum: ['first', 'followup1', 'followup2', 'reply', 'test'] }).notNull(),
   templateId: text('template_id'),
+  subject: text('subject'),
+  body: text('body'),
+  finalizationPending: integer('finalization_pending', { mode: 'boolean' }).notNull().default(false),
   sentAt: text('sent_at').notNull(),
   /** `foreign` = sent by another PC, rebuilt from the Jira activity: counted like `sent`, never finalized here. */
   result: text('result', { enum: ['sent', 'claimed', 'failed', 'foreign'] }).notNull(),
@@ -51,6 +57,7 @@ export const queue = sqliteTable('queue', {
   issueKey: text('issue_key').notNull(),
   kind: text('kind').notNull(),
   dueAt: text('due_at').notNull(),
+  retryAt: text('retry_at'),
   payload: text('payload', { mode: 'json' }).$type<Record<string, unknown>>(),
   state: text('state', { enum: ['pending', 'claimed', 'done', 'cancelled'] })
     .notNull()
@@ -136,4 +143,29 @@ export const webhookStatus = sqliteTable('webhook_status', {
   /** Short reason of the last failure (never the URL or any secret). */
   lastError: text('last_error'),
   at: text('at').notNull(),
+});
+
+/** Pending email.sent deliveries. The stored JSON is reused byte-for-byte across retries. */
+export const webhookOutbox = sqliteTable('webhook_outbox', {
+  webhookId: text('webhook_id').notNull(),
+  eventId: integer('event_id').notNull(),
+  body: text('body').notNull(),
+  attempt: integer('attempt').notNull().default(0),
+  nextAt: integer('next_at').notNull(),
+}, (t) => [primaryKey({ columns: [t.webhookId, t.eventId] })]);
+
+/** Kept outside settings.json so 1.4.0 can still load webhook configurations after rollback. */
+export const webhookEmailEvents = sqliteTable('webhook_email_events', {
+  webhookId: text('webhook_id').primaryKey(),
+});
+
+/** SMTP acceptance creates this durable task in the same SQLite transaction. It never sends mail. */
+export const commercialSync = sqliteTable('commercial_sync', {
+  messageId: text('message_id').primaryKey(),
+  issueKey: text('issue_key').notNull(),
+  spaceKey: text('space_key').notNull(),
+  kind: text('kind').notNull(),
+  at: text('at').notNull(),
+  state: text('state').notNull().default('pending'),
+  error: text('error'),
 });

@@ -121,6 +121,7 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
 
   return (
     <div className="stack">
+      {config.data?.preparationMode === 'jira' && <Notice tone="info">Questo progetto usa i testi precompilati nelle schede Jira. I template salvati restano disponibili per tornare alla modalità IA. Configura campi e anteprima nelle impostazioni.</Notice>}
       <section className="panel panel-pad row-between" aria-label="Lingua dei template">
         <div className="row">
           <div className="field" style={{ width: '12rem' }}>
@@ -206,7 +207,7 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
           spaceKey={spaceKey}
           language={language}
           defaultBrief={config.data?.offer ?? ''}
-          busy={active.some((j) => j.type === 'generate-templates')}
+          busy={config.data?.preparationMode === 'jira' || active.some((j) => j.type === 'generate-templates')}
           onStarted={jobs.reload}
         />
       </div>

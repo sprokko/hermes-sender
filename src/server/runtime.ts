@@ -12,15 +12,16 @@ import { INBOX_INTERVAL_MS, InboxLoop, type InboxImap, type InboxMailbox } from 
 import { readOptOut } from './conversations/keywords.js';
 import type { Db } from './db/index.js';
 import { EventBus, pruneEvents } from './events/bus.js';
-import { WebhookDispatcher, type WebhookTimer } from './events/webhooks.js';
+import { WebhookDispatcher, withEmailEvent, type WebhookTimer } from './events/webhooks.js';
 import { systemResolver, type DnsResolver } from './health/dns-checks.js';
 import { HealthLoop, type Scheduler } from './health/loop.js';
 import { HealthService } from './health/service.js';
 import { createSmtpVerifier } from './health/smtp-verify.js';
 import { JiraClient } from './jira/client.js';
+import { syncCommercial } from './jira/commercial.js';
 import { syncLeads } from './jira/leads.js';
 import { readSpaceConfig, writeSpaceConfig } from './jira/space-config.js';
-import { type SpaceConfig } from '../shared/schemas.js';
+import { type SpaceConfig, type TemplateKind } from '../shared/schemas.js';
 import { ImapMailbox } from './mail/imap.js';
 import { SmtpSender } from './mail/smtp.js';
 import { LeaseManager, RENEW_INTERVAL_MS, type LeaseOptions } from './scheduler/lease.js';
@@ -102,6 +103,7 @@ export class Runtime implements SpaceControl {
   private fingerprint = '';
   private readonly entries = new Map<string, SpaceEntry>();
   private inbox: InboxLoop | undefined;
+  private readonly synchronizing = new Set<string>();
   private timers: unknown[] = [];
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly busy = new Set<string>();
@@ -120,15 +122,15 @@ export class Runtime implements SpaceControl {
     this.scheduler = opts.scheduler ?? realScheduler;
     this.smtp = opts.smtp ?? new SmtpSender();
     const resolver = opts.resolver ?? systemResolver;
-    this.events = new EventBus(opts.db, { now: () => this.now().toJSDate() });
     this.webhooks = new WebhookDispatcher({
       db: opts.db,
-      webhooks: () => opts.settings.load().webhooks ?? [],
+      webhooks: () => withEmailEvent(opts.db, opts.settings.load().webhooks ?? []),
       secrets: opts.secrets,
       now: () => this.now().toJSDate(),
       ...(opts.webhookFetch ? { fetch: opts.webhookFetch } : {}),
       ...(opts.webhookTimer ? { timer: opts.webhookTimer } : {}),
     });
+    this.events = new EventBus(opts.db, { now: () => this.now().toJSDate(), persist: (event) => this.webhooks.persist(event) });
     this.events.subscribe((e) => this.webhooks.dispatch(e));
     this.health = new HealthService(
       opts.db,
@@ -160,10 +162,10 @@ export class Runtime implements SpaceControl {
     return this.opts.now?.() ?? DateTime.utc();
   }
   private error(err: unknown): void {
-    (this.opts.onError ?? ((e) => console.error('lead-outreach:', message(e))))(err);
+    (this.opts.onError ?? ((e) => console.error('hermes sender:', message(e))))(err);
   }
   private warn(text: string): void {
-    (this.opts.onWarn ?? ((t) => console.warn(`lead-outreach: ${t}`)))(text);
+    (this.opts.onWarn ?? ((t) => console.warn(`hermes sender: ${t}`)))(text);
   }
   private makeAi(provider: AiProvider): AiLike {
     return this.opts.makeAi ? this.opts.makeAi(provider) : new AiRunner(provider);
@@ -235,8 +237,10 @@ export class Runtime implements SpaceControl {
   }
 
   private jobHandler(type: JobType): JobHandler {
-    return (params, ctx) => {
+    return async (params, ctx) => {
       const { client, store } = this.requireServices();
+      const key = (params as { spaceKey?: string }).spaceKey;
+      if (key && (await readSpaceConfig(client, key))?.preparationMode === 'jira') return 'done';
       return createTemplateGen({ ai: this.ai, store, client, now: () => this.now().toJSDate() }).handlers[type](params, ctx);
     };
   }
@@ -464,6 +468,15 @@ ${token}` : '';
       sendLock: (fn) => this.sendSerial(fn),
       mailboxPaused: (address) => this.isMailboxPaused(address),
       clock: () => this.now(),
+      checkInbox: (address) => this.inboxSerial(async () => {
+        const result = await this.inbox?.runOnce(address);
+        return !!result?.checkedMailboxes?.length && result.warnings.length === 0;
+      }),
+      emailSent: (row) => this.events.emit({
+        type: 'email.sent', spaceKey: row.spaceKey, issueKey: row.issueKey,
+        data: { messageId: row.messageId, mailbox: row.mailbox, recipient: row.recipient, kind: row.kind,
+          subject: row.subject ?? '', jiraUrl: client.issueUrl(row.issueKey), sentAt: row.sentAt },
+      }),
     });
     return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined };
   }
@@ -478,7 +491,10 @@ ${token}` : '';
       mailbox: (address) => this.inboxMailbox(address),
       ai: this.ai,
       now: () => this.now(),
-      requeue: () => this.requeueAll(),
+      requeue: async () => {
+        // A follow-up can be waiting for this inbox pass; let its rebuild run after delivery.
+        void this.track(() => this.requeueAll()).catch((err) => this.error(err));
+      },
       onBounce: (mailbox) => this.healthLoop.onSendOrBounce(mailbox),
       onError: (err) => this.error(err),
       events: this.events,
@@ -659,11 +675,14 @@ ${token}` : '';
   }
 
   private async sendTick(entry: SpaceEntry): Promise<void> {
+    if (this.synchronizing.has(entry.space.cfg.spaceKey)) return;
+    if (entry.sending) return;
     const run = entry.send.tick(this.now());
     entry.sending = run;
     try {
       const result = await run;
       for (const sent of result.sent) this.healthLoop.onSendOrBounce(sent.mailbox);
+      if (result.sent.length || result.finalized.length) await entry.send.rebuild(this.now());
       for (const w of result.warnings) this.warn(w);
     } finally {
       if (entry.sending === run) entry.sending = undefined;
@@ -693,6 +712,7 @@ ${token}` : '';
     await this.syncSpaces();
     for (const entry of this.entries.values()) {
       await this.syncOne(entry);
+      if (entry.held) for (const warning of await syncCommercial(this.requireServices().client, this.opts.db, entry.space.cfg)) this.warn(warning);
       if (entry.held && entry.ready) await entry.send.rebuild(this.now());
     }
   }
@@ -748,13 +768,20 @@ ${token}` : '';
   }
 
   private isHandedOver(spaceKey: string): boolean {
-    return (this.opts.settings.load().handedOverSpaces ?? []).includes(spaceKey);
+    const settings = this.opts.settings.load();
+    return (settings.handedOverSpaces ?? []).includes(spaceKey)
+      || (settings.migrationPending === true && !(settings.migrationApprovedSpaces ?? []).includes(spaceKey));
   }
 
   private setHandedOver(spaceKey: string, handedOver: boolean): void {
     const settings = this.opts.settings.load();
     const rest = (settings.handedOverSpaces ?? []).filter((k) => k !== spaceKey);
-    this.opts.settings.save({ ...settings, handedOverSpaces: handedOver ? [...rest, spaceKey] : rest });
+    const approved = (settings.migrationApprovedSpaces ?? []).filter((key) => key !== spaceKey);
+    this.opts.settings.save({
+      ...settings,
+      handedOverSpaces: handedOver ? [...rest, spaceKey] : rest,
+      migrationApprovedSpaces: settings.migrationPending && !handedOver ? [...approved, spaceKey] : approved,
+    });
   }
 
   /**
@@ -787,6 +814,49 @@ ${token}` : '';
     const entry = this.entries.get(spaceKey);
     if (entry) await this.refreshConfig(entry);
     else await this.syncSpaces();
+  }
+
+  forecastConfigs(mailbox: string): SpaceConfig[] {
+    return [...this.entries.values()].map((entry) => entry.space.cfg)
+      .filter((cfg) => cfg.mailbox.toLowerCase() === mailbox.toLowerCase());
+  }
+
+  async sendNow(spaceKey: string, issueKey: string, kind: TemplateKind, confirmation: string, test: boolean) {
+    if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'sync-busy', 'Sincronizzazione in corso. Attendi prima di inviare.');
+    const entry = this.entries.get(spaceKey);
+    if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'busy', 'Sincronizzazione Jira in corso');
+    if (!entry?.held || !entry.ready || this.stopped) throw new HttpError(409, 'lease-required', 'Invia dal PC titolare del progetto');
+    if (entry.sending) throw new HttpError(409, 'busy', 'Invio già in elaborazione. Riprova tra poco.');
+    const run = entry.send.sendNow(spaceKey, issueKey, kind, confirmation, this.now(), test);
+    entry.sending = run;
+    try {
+      const result = await run;
+      for (const sent of result.sent) this.healthLoop.onSendOrBounce(sent.mailbox);
+      if (!test && result.sent.length) await entry.send.rebuild(this.now());
+      return result;
+    } finally {
+      if (entry.sending === run) entry.sending = undefined;
+    }
+  }
+
+  async synchronize(spaceKey: string): Promise<void> {
+    if (this.synchronizing.has(spaceKey)) throw new HttpError(409, 'sync-busy', 'Sincronizzazione già in corso');
+    this.synchronizing.add(spaceKey);
+    try {
+      const entry = this.entries.get(spaceKey);
+      if (entry?.sending) await entry.sending;
+      await this.refreshSpace(spaceKey);
+      const cfg = await readSpaceConfig(this.requireServices().client, spaceKey);
+      if (!cfg) throw new HttpError(404, 'space-not-configured', 'Progetto non configurato');
+      await syncLeads(this.requireServices().client, cfg, this.opts.db);
+      if (entry?.held && this.inbox) {
+        const result = await this.inboxSerial(() => this.inbox!.runOnce(cfg.mailbox));
+        if (result.warnings.length) throw new Error('Aggiornamento conversazioni incompleto: controllare IMAP');
+        const warnings = await syncCommercial(this.requireServices().client, this.opts.db, cfg);
+        if (warnings.length) throw new HttpError(409, 'commercial-sync-pending', warnings.join(' '));
+      }
+      await this.requeue(spaceKey);
+    } finally { this.synchronizing.delete(spaceKey); }
   }
 
   async requeue(spaceKey: string): Promise<void> {

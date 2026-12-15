@@ -27,6 +27,7 @@ export const KIND_LABEL: Record<string, string> = {
   followup1: 'Follow-up 1',
   followup2: 'Follow-up 2',
   reply: 'Risposta approvata',
+  test: 'Email di prova',
 };
 
 export const LANGUAGE_NAMES: Record<string, string> = {
@@ -68,6 +69,7 @@ export const CHECK_LABEL: Record<string, string> = {
   dkim: 'DKIM',
   dmarc: 'DMARC',
   smtp: 'Accesso SMTP',
+  'smtp-ips': 'IP verificati del server SMTP',
 };
 export function checkLabel(name: string): string {
   if (name.startsWith('dnsbl:')) return `Lista nera ${name.slice(6)}`;

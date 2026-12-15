@@ -51,7 +51,8 @@ export class SmtpSender {
       auth: { user: mailbox.address, pass: password },
     });
     try {
-      await transport.sendMail({ envelope, raw });
+      const result = await transport.sendMail({ envelope, raw });
+      if (!result.accepted?.length) throw new Error('SMTP non ha accettato il destinatario');
     } finally {
       transport.close();
     }

@@ -14,7 +14,9 @@ export const MailboxLocalSchema = z
     imapHost: z.string().default('imap.ionos.it'),
     imapPort: z.number().int().positive().default(993),
     /** DKIM selectors to check for this mailbox; defaults to the IONOS ones (health/ionos.ts). */
-    dkimSelectors: z.array(z.string().min(1)).min(1).optional(),
+    dkimSelectors: z.array(z.string().regex(/^[A-Za-z0-9._-]+$/)).min(1).optional(),
+    /** Expected authorized SPF terms for providers other than IONOS, e.g. include:_spf.example.com or ip4:192.0.2.1. */
+    spfMechanisms: z.array(z.string().regex(/^(?:include:[a-zA-Z0-9._-]+|ip[46]:[a-fA-F0-9.:/]+|a(?::[a-zA-Z0-9._-]+)?|mx(?::[a-zA-Z0-9._-]+)?)$/)).min(1).optional(),
     firstUseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected ISO date YYYY-MM-DD'),
   })
   .strict();
@@ -38,7 +40,7 @@ export const WebhookLocalSchema = z
     url: webhookUrlSchema,
     /** Keyring key of the signing secret: `webhook:{id}`. */
     secretKey: z.string().min(1),
-    events: z.array(z.enum(EVENT_TYPES)),
+    events: z.array(z.enum(EVENT_TYPES.filter((type) => type !== 'email.sent'))),
     enabled: z.boolean().default(false),
   })
   .strict();
@@ -53,6 +55,9 @@ export const LocalSettingsSchema = z
     webhooks: z.array(WebhookLocalSchema).optional(),
     /** Spaces whose sending lease was handed over from the UI: never taken back without an explicit take. */
     handedOverSpaces: z.array(z.string()).optional(),
+    /** Imported installations acquire each Jira sending lease only after an explicit take. */
+    migrationPending: z.boolean().optional(),
+    migrationApprovedSpaces: z.array(z.string()).optional(),
     /** Automatic updates from GitHub releases; read by the launcher too (plain JSON). */
     autoUpdate: z.boolean().default(true),
   })

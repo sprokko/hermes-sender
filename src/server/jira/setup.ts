@@ -168,7 +168,7 @@ async function contextForProject(client: JiraClient, fieldId: string, projectId:
   );
   const mapped = mappings.find((m) => m.isGlobalContext === true || m.projectId === projectId);
   if (mapped) return mapped.contextId;
-  return (await client.createFieldContext(fieldId, 'Lead Outreach', [projectId])).id;
+  return (await client.createFieldContext(fieldId, 'hermes sender', [projectId])).id;
 }
 
 /** Adds missing options and re-enables disabled ones; returns names that could not be re-enabled. */

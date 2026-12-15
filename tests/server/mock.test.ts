@@ -19,18 +19,18 @@ describe('mock mode switch', () => {
 });
 
 describe('mock app', () => {
-  const previous = process.env.LEAD_OUTREACH_DATA_DIR;
+  const previous = process.env.HERMES_SENDER_DATA_DIR;
   let mock: MockApp | undefined;
   afterAll(async () => {
     await mock?.stop();
-    if (previous === undefined) delete process.env.LEAD_OUTREACH_DATA_DIR;
-    else process.env.LEAD_OUTREACH_DATA_DIR = previous;
+    if (previous === undefined) delete process.env.HERMES_SENDER_DATA_DIR;
+    else process.env.HERMES_SENDER_DATA_DIR = previous;
   });
 
   it('works in a temporary directory, flags itself, and serves the demo data through the real routes', async () => {
     mock = await createMockApp();
     expect(mock.dir.startsWith(tmpdir())).toBe(true);
-    expect(process.env.LEAD_OUTREACH_DATA_DIR).toBe(mock.dir);
+    expect(process.env.HERMES_SENDER_DATA_DIR).toBe(mock.dir);
 
     const app = await buildApp(mock.deps);
     const get = async (url: string) => (await app.inject({ method: 'GET', url, headers: LOCAL_HEADERS })).json();

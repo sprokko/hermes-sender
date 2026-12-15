@@ -49,6 +49,11 @@ export function createMockJira(): MockJira {
   let commentClock = Date.now() - 60 * 24 * 3600 * 1000;
 
   // Every project has one company-managed default screen (screen id = 100 + project index) with one tab.
+  const statusesOf = (project: string) => {
+    const offset = (projects.findIndex((p) => p.key === project) + 1) * 100;
+    const names = project === 'SOICOM' ? ['Oportunidad', 'Contactado', 'Follow-up 1', 'Follow-up 2', 'Caliente', 'En negociación', 'Ganado', 'Perdido'] : ['Nuovo', 'Contattato', 'Promemoria 1', 'Promemoria 2', 'Interessato', 'Trattativa', 'Vinto', 'Perso'];
+    return names.map((name, i) => ({ id: String(offset + i + 1), name }));
+  };
   const screenFields = new Map<string, string[]>();
   const screenIdOf = (projectId: string) => String(100 + Number(projectId));
   const projectOfScreen = (screenId: string) => projects.find((p) => screenIdOf(p.id) === screenId);
@@ -59,7 +64,7 @@ export function createMockJira(): MockJira {
   function addIssue(project: string, summary: string, labels: string[], issueType = 'Task'): MockIssue {
     const n = (counters.get(project) ?? 0) + 1;
     counters.set(project, n);
-    const issue: MockIssue = { key: `${project}-${n}`, id: String(nextId++), project, summary, labels, issueType, properties: new Map(), fields: {}, comments: [] };
+    const issue: MockIssue = { key: `${project}-${n}`, id: String(nextId++), project, summary, labels, issueType, properties: new Map(), fields: { status: statusesOf(project)[0], updated: new Date().toISOString() }, comments: [] };
     issues.push(issue);
     return issue;
   }
@@ -91,6 +96,26 @@ export function createMockJira(): MockJira {
       const p = projects.find((x) => x.key === decodeURIComponent(m![1]!));
       return p ? json({ ...p, style: 'classic', simplified: false }) : empty(404);
     }
+
+    if (method === 'GET' && (m = /^\/project\/([^/]+)\/statuses$/.exec(path))) {
+      return json([{ statuses: statusesOf(decodeURIComponent(m[1]!)) }]);
+    }
+    if ((m = /^\/issue\/([^/]+)\/transitions$/.exec(path))) {
+      const issue = find(decodeURIComponent(m[1]!));
+      if (!issue) return empty(404);
+      const statuses = statusesOf(issue.project);
+      if (method === 'GET') return json({ transitions: statuses.filter((s) => s.id !== (issue.fields.status as { id: string })?.id).map((s) => ({ id: String(Number(s.id) + 1000), name: s.name, to: s })) });
+      if (method === 'POST') {
+        const status = statuses.find((s) => String(Number(s.id) + 1000) === (body as { transition: { id: string } }).transition.id);
+        if (!status) return empty(400);
+        issue.fields.status = status;
+        issue.fields.updated = new Date(Date.now() + 1).toISOString();
+        return empty(204);
+      }
+    }
+
+    if (method === 'GET' && /^\/issue\/createmeta\/[^/]+\/issuetypes$/.test(path)) return json({ issueTypes: [{ id: '1', name: 'Task' }], isLast: true });
+    if (method === 'GET' && /^\/issue\/createmeta\/[^/]+\/issuetypes\/1$/.test(path)) return json({ fields: fields.map((f) => ({ fieldId: f.id })), isLast: true });
 
     if (method === 'GET' && path === '/issuetypescreenscheme/project') {
       const wanted = url.searchParams.getAll('projectId');
@@ -153,6 +178,7 @@ export function createMockJira(): MockJira {
       if (method === 'PUT') {
         const b = body as { fields?: Record<string, unknown>; update?: { labels?: { add?: string; remove?: string }[] } };
         Object.assign(issue.fields, b.fields ?? {});
+        issue.fields.updated = new Date(Math.max(Date.now(), Date.parse(String(issue.fields.updated)) + 1)).toISOString();
         for (const op of b.update?.labels ?? []) {
           if (op.add && !issue.labels.includes(op.add)) issue.labels.push(op.add);
           if (op.remove) issue.labels = issue.labels.filter((l) => l !== op.remove);

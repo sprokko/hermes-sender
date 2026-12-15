@@ -5,3 +5,10 @@ dist/
 *.sqlite-journal
 .env
 release/
+windows/tray/bin/
+windows/tray/obj/
+windows/tray/publish/
+windows/review/bin/
+windows/review/obj/
+windows/review/publish/
+reports/

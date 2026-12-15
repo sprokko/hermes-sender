@@ -1,9 +1,11 @@
+import { readActivity } from '../jira/activity.js';
+import { parseLead } from '../jira/leads.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { MailboxLocalSchema } from '../config/local-settings.js';
 import { applySpaceSetup, mergeManagedFields, planSpaceSetup } from '../jira/setup.js';
-import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
+import { findConfigIssue, readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
 import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { SCHEDULE_ZONE } from '../scheduler/calendar.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
@@ -36,6 +38,10 @@ const mappingBody = z.strictObject({
   language: z.string().min(1).optional(),
   country: z.string().min(1).optional(),
   source: z.string().min(1).optional(),
+  emailBody: z.string().min(1).optional(),
+  followup1Body: z.string().min(1).optional(),
+  followup2Body: z.string().min(1).optional(),
+  emailSubject: z.string().min(1).optional(),
 });
 
 const applyBody = z.strictObject({
@@ -46,6 +52,7 @@ const applyBody = z.strictObject({
   defaultLanguage: z.string().regex(/^[a-z]{2}$/),
   offer: z.string().optional(),
   skipRoleAddresses: z.boolean().optional(),
+  preparationMode: z.enum(['ai', 'jira']).optional(),
   fieldMap: mappingBody,
 });
 
@@ -118,13 +125,44 @@ export const setupRoutes =
     });
 
     /** Jira fields (id and name) for the mapping step of the wizard. */
-    app.get('/setup/fields', async () => ({
-      fields: (await deps.jira().listFields()).map((f) => ({ id: f.id, name: f.name, custom: f.custom === true })),
-    }));
+    app.get('/setup/fields', async (req) => {
+      const { project } = parse(z.object({ project: z.string().regex(/^[A-Z][A-Z0-9_]+$/).optional() }), req.query);
+      const client = deps.jira();
+      const fields = await client.listFields();
+      let available: Set<string> | undefined;
+      if (project) {
+        try { available = await client.projectFieldIds(project); } catch { /* Global list remains usable without metadata permissions. */ }
+      }
+      return { fields: fields.map((f) => ({ id: f.id, name: f.name, custom: f.custom === true, ...(project ? { projectAvailable: available?.has(f.id) ?? null } : {}) })) };
+    });
 
     app.get('/setup/spaces/:key/plan', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
       return { plan: await planSpaceSetup(deps.jira(), key) };
+    });
+
+    app.post('/setup/spaces/:key/connect-existing', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const body = parse(z.strictObject({ confirm: z.literal(true), configIssueKey: z.string().regex(/^[A-Z][A-Z0-9_]+-\d+$/),
+        company: z.string().min(1), mailbox: z.email(), defaultLanguage: z.string().regex(/^[a-z]{2}$/), fieldMap: fieldMapSchema,
+      }), req.body);
+      if (!body.configIssueKey.startsWith(`${key}-`)) throw new HttpError(400, 'wrong-project', 'La scheda di configurazione deve appartenere al progetto');
+      const settings = deps.settings.load();
+      if (!settings.mailboxes.some((m) => m.address.toLowerCase() === body.mailbox.toLowerCase())) throw new HttpError(409, 'mailbox-not-local', 'Configura prima la casella su questo PC');
+      const client = deps.jira();
+      await client.getSpace(key);
+      const existingKey = await findConfigIssue(client, key);
+      if (existingKey && existingKey !== body.configIssueKey) throw new HttpError(409, 'config-exists', `Usare la scheda di configurazione già presente: ${existingKey}`);
+      const available = await client.projectFieldIds(key);
+      if (Object.values(body.fieldMap).some((id) => !available.has(id))) throw new HttpError(400, 'unavailable-field', 'Uno dei campi selezionati non è disponibile nel progetto Jira');
+      const old = await readSpaceConfig(client, key);
+      const cfg = spaceConfigSchema.parse({ ...old, ...body, spaceKey: key, preparationMode: 'jira', paused: true, offer: old?.offer ?? '' });
+      const issue = await client.getIssue(body.configIssueKey, Object.values(cfg.fieldMap));
+      if (parseLead(key, issue.key, issue.fields, cfg) || (await readActivity(client, issue.key)).length) throw new HttpError(409, 'lead-as-config', 'La scheda contiene dati o storico di un lead: usare una scheda di configurazione dedicata');
+      await client.addLabels(body.configIssueKey, ['lead-outreach-config']);
+      await writeSpaceConfig(client, key, cfg);
+      await deps.runtime.reload();
+      return { ok: true, config: cfg };
     });
 
     app.post('/setup/spaces/:key/apply', async (req) => {
@@ -139,10 +177,12 @@ export const setupRoutes =
       // Keeps the limits and the automatic mode of a space that is being prepared again.
       const existing = await readSpaceConfig(client, key);
       const ids = await applySpaceSetup(client, plan);
-      const merged = mergeManagedFields(body.fieldMap, ids);
+      const merged = mergeManagedFields({ ...existing?.fieldMap, ...body.fieldMap }, ids);
       // A language or source field the user mapped explicitly wins over the managed one.
       const fieldMap = fieldMapSchema.parse({
         ...merged,
+        ...existing?.fieldMap,
+        ...body.fieldMap,
         ...(body.fieldMap.language ? { language: body.fieldMap.language } : {}),
         ...(body.fieldMap.source ? { source: body.fieldMap.source } : {}),
       });
@@ -154,6 +194,7 @@ export const setupRoutes =
         defaultLanguage: body.defaultLanguage,
         offer: body.offer ?? existing?.offer ?? '',
         skipRoleAddresses: body.skipRoleAddresses ?? existing?.skipRoleAddresses ?? true,
+        preparationMode: body.preparationMode ?? existing?.preparationMode ?? 'ai',
         fieldMap,
       });
       await writeSpaceConfig(client, key, config);

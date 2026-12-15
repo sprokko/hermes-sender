@@ -1,8 +1,14 @@
+import { readActivityWithText } from '../../../src/server/jira/activity.js';
+import { forecast } from '../../../src/server/scheduler/forecast.js';
+import { updateSchedule } from '../../../src/server/scheduler/controls.js';
+import { renderPreview } from '../../../src/server/mail/preview.js';
+import { prepareJiraContent } from '../../../src/server/jira/content.js';
 import { simpleParser } from 'mailparser';
 import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
 import { eq } from 'drizzle-orm';
 import type { JiraClient } from '../../../src/server/jira/client.js';
+import { parseLead, readThreadIds } from '../../../src/server/jira/leads.js';
 import type { Lead, OutreachStatus } from '../../../src/server/jira/leads.js';
 import { type Exclusion } from '../../../src/server/jira/space-config.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
@@ -48,6 +54,7 @@ function makeCfg(spaceKey: string, mailbox: string): SpaceConfig {
     defaultLanguage: 'it',
     fieldMap,
     offer: 'x',
+    requireFirstApproval: false,
   });
 }
 
@@ -63,6 +70,13 @@ class FakeJira {
     const fields = this.issues.get(key);
     if (!fields) throw new Error(`no issue ${key}`);
     return { key, id: key, fields: { ...fields } };
+  }
+  transitionFailure = false;
+  async availableTransitions() { return [201, 202, 203].map((id) => ({ id: String(id + 1000), to: { id: String(id), name: `Commercial ${id}` } })); }
+  async transitionIssue(key: string, id: string) {
+    this.events.push(`transition:${id}`);
+    if (this.transitionFailure) throw new Error('transition failed');
+    this.issues.get(key)!.status = { id: String(Number(id) - 1000), name: `Commercial ${Number(id) - 1000}` };
   }
   async updateFields(key: string, fields: Record<string, unknown>) {
     if (this.failUpdate(fields)) throw new Error('Jira unreachable');
@@ -81,7 +95,22 @@ class FakeJira {
   searchLog: string[] = [];
   /** Issue keys a `key = "X" AND (contact filter)` search matches. */
   contactMatches = new Set<string>();
+  properties = new Map<string, unknown>();
+  async getProperty<T>(key: string, property: string): Promise<T | null> {
+    return this.properties.get(`${key}/${property}`) as T ?? null;
+  }
+  async setProperty(key: string, property: string, value: unknown): Promise<void> {
+    this.properties.set(`${key}/${property}`, structuredClone(value));
+  }
+  async deleteProperty(key: string, property: string): Promise<void> {
+    this.properties.delete(`${key}/${property}`);
+  }
   async *search(jql = '') {
+    const config = /^project = "([A-Z0-9_]+)" AND labels = lead-outreach-config$/.exec(jql);
+    if (config) {
+      yield { key: `${config[1]}-999`, id: '999', fields: {} };
+      return;
+    }
     this.searchLog.push(jql);
     const key = /\bkey = "([A-Z0-9_]+-\d+)"/.exec(jql)?.[1];
     if (key) {
@@ -150,6 +179,7 @@ interface Harness {
   leads: Lead[];
   templates: { pick: (kind: TemplateKind) => Template[] };
   cfgs: Record<string, SpaceConfig>;
+  deps: SendLoopDeps;
 }
 
 interface Options {
@@ -166,7 +196,7 @@ function harness(opts: Options = {}): Harness {
   const cfgs: Record<string, SpaceConfig> = {};
   for (const [k, m] of Object.entries(spaces)) cfgs[k] = makeCfg(k, m);
   const mailboxes = new Map<string, MailboxRuntime>();
-  const appendToSent = vi.fn(async () => undefined);
+  const appendToSent = vi.fn<(raw: Buffer) => Promise<undefined>>(async () => undefined);
   const smtp = {
     send: vi.fn(async () => {
       jira.events.push('smtp');
@@ -233,12 +263,17 @@ function harness(opts: Options = {}): Harness {
     ...(opts.events ? { events: opts.events } : {}),
   };
   const loop = new SendLoop(deps);
-  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, pausedMailboxes, markSent, languageReady, loop, leads: [], templates, cfgs };
+  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, pausedMailboxes, markSent, languageReady, loop, leads: [], templates, cfgs, deps };
 }
 
 /** Registers the lead in Jira + cache and queues it. */
 function enqueue(h: Harness, spaceKey: string, n: number, email: string, status: OutreachStatus, extra: Record<string, unknown> = {}, now = T0) {
   const key = `${spaceKey}-${n}`;
+  if (h.cfgs[spaceKey]?.preparationMode === 'ai' && ['primo contatto inviato', 'follow-up 1'].includes(status) && !extra[fieldMap.threadIds]) {
+    const root = `<original-${key}@example.test>`;
+    extra = { ...extra, [fieldMap.threadIds]: root };
+    void logActivity(h.jira.asClient(), key, { direction: 'out', at: now.minus({ days: 7 }).toUTC().toISO()!, subject: 'Original subject', body: 'Original first email', messageId: root });
+  }
   h.jira.addLead(key, email, status, extra);
   const lead: Lead = { issueKey: key, spaceKey, email, status, threadIds: [], firstName: 'Mario' };
   const next = extra[fieldMap.nextSendAt];
@@ -271,7 +306,7 @@ describe('SendLoop.tick: happy path and ordering', () => {
     const { messageId } = r.sent[0]!;
     expect(messageId).toMatch(/^<lo\.[a-z2-7]{26}@acme\.example>$/);
     expect(h.jira.status('LO-1')).toBe('primo contatto inviato');
-    expect(h.jira.field('LO-1', fieldMap.threadIds)).toBe(messageId);
+    expect(readThreadIds(h.jira.field('LO-1', fieldMap.threadIds))).toEqual([messageId]);
     expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(
       planFollowUp(T0, 1, [4, 9]).toUTC().toISO(),
     );
@@ -530,7 +565,7 @@ describe('SendLoop.tick: gates', () => {
 describe('SendLoop.tick: at most once', () => {
   it('a lease lost while claiming in Jira sends nothing and puts the lead back', async () => {
     const h = harness();
-    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare', { [fieldMap.threadIds]: '<old@a.example>' });
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
     h.jira.failUpdate = (fields) => {
       // Another PC takes over the space while this one writes "invio in corso".
       if ((fields[fieldMap.outreachStatus] as { value?: string } | undefined)?.value === 'invio in corso') h.leaseHolder.current = 'machine-b';
@@ -541,7 +576,7 @@ describe('SendLoop.tick: at most once', () => {
     expect(r.skipped[0]?.reason).toBe('lease-lost');
     expect(h.db.select().from(sendLog).all()).toEqual([]);
     expect(h.jira.status('LO-1')).toBe('da contattare');
-    expect(h.jira.field('LO-1', fieldMap.threadIds)).toBe('<old@a.example>');
+    expect(readThreadIds(h.jira.field('LO-1', fieldMap.threadIds))).toEqual([]);
     expect(pending(h, 'LO-1')?.state).toBe('pending');
   });
 
@@ -764,7 +799,8 @@ describe('Restart after days with the app closed', () => {
     const leads: Lead[] = [];
     for (let i = 1; i <= 30; i++) {
       const email = `lead${i}@dom${i}.example`;
-      h.jira.addLead(`LO-${i}`, email, 'primo contatto inviato', { [fieldMap.nextSendAt]: stale });
+      h.jira.addLead(`LO-${i}`, email, 'primo contatto inviato', { [fieldMap.nextSendAt]: stale, [fieldMap.threadIds]: `<root-${i}@example.test>` });
+      await logActivity(h.jira.asClient(), `LO-${i}`, { direction: 'out', at: stale, subject: 'Original first email', body: 'Original', messageId: `<root-${i}@example.test>` });
       leads.push({ issueKey: `LO-${i}`, spaceKey: 'LO', email, status: 'primo contatto inviato', threadIds: [], nextSendAt: stale });
     }
     const start = DateTime.fromISO('2026-12-01T08:00:00', ROME);
@@ -778,7 +814,7 @@ describe('Restart after days with the app closed', () => {
     expect(sent).toBe(5);
     expect(h.smtp.send).toHaveBeenCalledTimes(5);
     expect(h.db.select().from(queue).all().filter((q) => q.state === 'pending')).toHaveLength(25);
-  });
+  }, 15000);
 });
 
 describe('re-entrancy', () => {
@@ -823,7 +859,7 @@ describe('content deferrals', () => {
     expect(h.jira.status('LO-1')).toBe('da contattare');
     // Another deferral on the same day does not count as another day.
     const later = fourth.plus({ hours: 1 });
-    h.db.update(queue).set({ dueAt: later.toUTC().toISO()! }).where(eq(queue.issueKey, 'LO-1')).run();
+    h.db.update(queue).set({ dueAt: later.toUTC().toISO()!, retryAt: later.toUTC().toISO()! }).where(eq(queue.issueKey, 'LO-1')).run();
     await h.loop.tick(later);
     expect(h.jira.status('LO-1')).toBe('da contattare');
     await tickDue(h, 'LO-1', 1);
@@ -1073,5 +1109,277 @@ describe('SendLoop events', () => {
       .run();
     await recoverClaims(h.jira.asClient(), h.cfgs.LO!, h.db, T0, events);
     expect(events.list.map((e) => [e.type, e.issueKey])).toEqual([['conversation.needs_attention', 'LO-1']]);
+  });
+});
+
+
+describe('Jira precompiled content in the protected send pipeline', () => {
+  function jiraHarness() {
+    const h = harness();
+    const cfg = h.cfgs.LO!;
+    cfg.preparationMode = 'jira';
+    cfg.fieldMap = { ...cfg.fieldMap, emailBody: 'customfield_51', followup1Body: 'customfield_52', followup2Body: 'customfield_53', emailSubject: 'customfield_54' };
+    cfg.jiraContent = { subjectMode: 'fixed', fixedSubject: 'Literal {azienda}', optOutLine: 'Reply STOP to unsubscribe.' };
+    h.templates.pick = () => { throw new Error('must never access AI templates'); };
+    h.languageReady.mockImplementation(async () => { throw new Error('no AI provider installed'); });
+    return h;
+  }
+  it('switching back to AI uses the existing templates even when Jira body mappings remain', async () => {
+    const h = jiraHarness();
+    h.cfgs.LO!.preparationMode = 'ai';
+    h.languageReady.mockResolvedValue(true);
+    h.templates.pick = (kind) => [template(kind)];
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Do not use in AI mode' });
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    const mail = await simpleParser(h.appendToSent.mock.calls[0]![0]);
+    expect(mail.text).toContain('Ciao Mario');
+    expect(mail.text).not.toContain('Do not use in AI mode');
+    expect(h.languageReady).toHaveBeenCalled();
+  });
+  it('sends exact Jira text with literal placeholders, signature and configured opt-out, without AI prerequisites', async () => {
+    const h = jiraHarness();
+    h.cfgs.LO!.signatureHtml = '<b>Configured signature</b>';
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Buenos días {nome},\n\nTexto original.\n\nConfigured signature' });
+    const result = await h.loop.tick(T0);
+    expect(result.sent).toHaveLength(1);
+    const raw = h.appendToSent.mock.calls[0]![0];
+    const mail = await simpleParser(raw);
+    expect(mail.subject).toBe('Literal {azienda}');
+    expect(mail.text?.trimEnd()).toBe('Buenos días {nome},\n\nTexto original.\n\nConfigured signature\n\nReply STOP to unsubscribe.');
+    expect(h.languageReady).not.toHaveBeenCalled();
+    expect(h.db.select().from(sendLog).get()?.templateId).toBeNull();
+    expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(planFollowUp(T0, 1, h.cfgs.LO!.limits.followUpDays).toUTC().toISO());
+  });
+  it.each(['first', 'followup1', 'followup2'] as const)('missing text blocks %s and flags the lead without claiming or sending', async (kind) => {
+    const h = jiraHarness();
+    const status = { first: 'da contattare', followup1: 'primo contatto inviato', followup2: 'follow-up 1' } as const;
+    enqueue(h, 'LO', 1, 'lead@example.test', status[kind], { [fieldMap.nextSendAt]: T0.toUTC().toISO() });
+    const result = await h.loop.tick(T0);
+    expect(result.sent).toHaveLength(0);
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(h.db.select().from(sendLog).all()).toHaveLength(0);
+    expect(result.skipped[0]?.reason).toContain('jira-content-missing');
+    expect(h.jira.comments).toHaveLength(1);
+  });
+  it('re-reads mapped subject and ADF body from Jira just before the send', async () => {
+    const h = jiraHarness();
+    h.cfgs.LO!.jiraContent.subjectMode = 'field';
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Old', customfield_54: 'Old subject' });
+    h.jira.issues.get('LO-1')!.customfield_51 = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Updated' }, { type: 'hardBreak' }, { type: 'text', text: 'unchanged language' }] }] };
+    h.jira.issues.get('LO-1')!.customfield_54 = 'Updated subject';
+    await h.loop.tick(T0);
+    const mail = await simpleParser(h.appendToSent.mock.calls[0]![0]);
+    expect(mail.subject).toBe('Updated subject');
+    expect(mail.text).toContain('Updated\nunchanged language');
+  });
+  it.each(['followup1', 'followup2'] as const)('%s keeps original subject and message references despite configuration changes', async (kind) => {
+    const h = jiraHarness();
+    const root = '<first@example.test>';
+    const previous = '<followup1@example.test>';
+    const threads = kind === 'followup1' ? [root] : [root, previous];
+    enqueue(h, 'LO', 1, 'lead@example.test', kind === 'followup1' ? 'primo contatto inviato' : 'follow-up 1', {
+      [fieldMap.nextSendAt]: T0.toUTC().toISO(), [fieldMap.threadIds]: threads.join('\n'), customfield_52: 'Follow-up uno', customfield_53: 'Follow-up due',
+    });
+    await logActivity(h.jira.asClient(), 'LO-1', { direction: 'out', at: T0.minus({ days: 7 }).toUTC().toISO()!, subject: 'Original subject', body: 'First', messageId: root });
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    const mail = await simpleParser(h.appendToSent.mock.calls[0]![0]);
+    expect(mail.subject).toBe('Original subject');
+    expect(mail.inReplyTo).toBe(threads.at(-1));
+    expect([mail.references].flat()).toEqual(threads);
+    expect(mail.text).toContain(kind === 'followup1' ? 'Follow-up uno' : 'Follow-up due');
+  });
+  it('blocks orphan follow-ups rather than creating a new thread', async () => {
+    const h = jiraHarness();
+    enqueue(h, 'LO', 1, 'lead@example.test', 'primo contatto inviato', { [fieldMap.nextSendAt]: T0.toUTC().toISO(), customfield_52: 'Ready' });
+    await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
+  });
+  it('does not send twice after queue rebuild, restart, or Jira state regression', async () => {
+    const h = jiraHarness();
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Only once' });
+    await h.loop.tick(T0);
+    h.jira.issues.get('LO-1')![fieldMap.outreachStatus] = { value: 'da contattare' };
+    rebuildQueue(h.db, h.leads, T0.plus({ minutes: 10 }));
+    h.loop = new SendLoop(h.deps);
+    await h.loop.tick(T0.plus({ minutes: 10 }));
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(h.db.select().from(sendLog).all()).toHaveLength(1);
+  });
+  it('preserves exclusions and mailbox safety blocks', async () => {
+    const h = jiraHarness();
+    enqueue(h, 'LO', 1, 'lead@example.test', 'da contattare', { customfield_51: 'Ready' });
+    h.exclusions.push({ address: 'lead@example.test', reason: 'unsubscribe', at: T0.toISO()! });
+    await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
+  });
+});
+
+describe('shared schedule and confirmed manual sends', () => {
+  it('forecasts the daily cap and calendar in priority order, excluding a paused lead', () => {
+    const h = harness();
+    const cfg = h.cfgs.LO!;
+    cfg.limits.dailyCap = 1;
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    enqueue(h, 'LO', 2, 'b@b.example', 'da contattare');
+    enqueue(h, 'LO', 3, 'c@c.example', 'da contattare');
+    const items = h.db.select().from(queue).all();
+    const plan = forecast(h.db, cfg, T0, items, new Map([
+      ['LO-2', { issueKey: 'LO-2', ranked: true }],
+      ['LO-3', { issueKey: 'LO-3', steps: { first: { paused: true } } }],
+    ]), [h.deps.mailbox(cfg.mailbox)!.settings], (row) => h.leads.find((lead) => lead.issueKey === row.issueKey)?.email ?? null, () => false);
+    expect([...plan.days]).toEqual([['2026-12-01', 1], ['2026-12-02', 1]]);
+    expect(plan.planned.get(items.find((row) => row.issueKey === 'LO-2')!.id)?.position).toBe(1);
+    expect(plan.planned.size).toBe(2);
+  });
+
+  it('keeps individual pauses and priority after rebuilding on another database', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    enqueue(h, 'LO', 2, 'b@b.example', 'da contattare');
+    enqueue(h, 'LO', 3, 'c@c.example', 'da contattare');
+    await updateSchedule(h.jira.asClient(), 'LO', () => new Map([
+      ['LO-3', { issueKey: 'LO-3', ranked: true }],
+      ['LO-1', { issueKey: 'LO-1', steps: { first: { paused: true } } }],
+      ['LO-2', { issueKey: 'LO-2', steps: { first: { dueAt: T0.plus({ hours: 2 }).toUTC().toISO()! } } }],
+    ]));
+    expect((await h.loop.tick(T0)).sent.map((row) => row.issueKey)).toEqual(['LO-3']);
+    const secondDb = openDb(':memory:');
+    rebuildQueue(secondDb, h.leads.filter((lead) => lead.issueKey !== 'LO-3'), T0);
+    const second = new SendLoop({ ...h.deps, db: secondDb });
+    expect((await second.tick(T0.plus({ minutes: 30 }))).sent).toEqual([]);
+    secondDb.$client.close();
+  });
+
+  it('defers a follow-up when the inbox check fails and rejects it if a reply changed the Jira state', async () => {
+    const h = harness();
+    const issueKey = enqueue(h, 'LO', 1, 'a@a.example', 'primo contatto inviato', { [fieldMap.nextSendAt]: T0.minus({ days: 1 }).toUTC().toISO()! });
+    const check = vi.fn(async () => false);
+    const loop = new SendLoop({ ...h.deps, checkInbox: check });
+    expect((await loop.tick(T0)).skipped[0]?.reason).toBe('imap-unavailable');
+    expect(pending(h, issueKey)?.retryAt).toBe(T0.plus({ minutes: 15 }).toUTC().toISO());
+    check.mockImplementation(async () => {
+      await h.jira.updateFields(issueKey, { [fieldMap.outreachStatus]: { value: 'in conversazione' } });
+      return true;
+    });
+    expect((await loop.tick(T0.plus({ minutes: 16 }))).skipped[0]?.reason).toMatch(/status-changed/);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+  });
+
+  it('confirms the rendered content, allows an off-hours send, and records tests without advancing the lead', async () => {
+    const h = harness();
+    const cfg = h.cfgs.LO!;
+    cfg.preparationMode = 'jira';
+    cfg.fieldMap = { ...cfg.fieldMap, emailBody: 'body', emailSubject: 'subject' };
+    const issueKey = enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    await h.jira.updateFields(issueKey, { body: 'Testo Jira', subject: 'Oggetto Jira' });
+    const lead = parseLead('LO', issueKey, (await h.jira.getIssue(issueKey)).fields, cfg)!;
+    const sender = h.deps.mailbox(cfg.mailbox)!.settings.displayName;
+    const email = await prepareJiraContent(h.jira.asClient(), cfg, lead, 'first', sender);
+    const confirmation = renderPreview(cfg, sender, lead.email, email.subject, email.text).confirmation;
+    const accepted = vi.fn();
+    const loop = new SendLoop({ ...h.deps, emailSent: accepted });
+    const offHours = T0.set({ hour: 21 });
+    expect((await loop.sendNow('LO', issueKey, 'first', 'x'.repeat(64), offHours)).sent).toEqual([]);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect((await loop.sendNow('LO', issueKey, 'first', confirmation, offHours, true)).sent).toHaveLength(1);
+    expect(h.jira.status(issueKey)).toBe('da contattare');
+    expect(h.db.select().from(sendLog).get()).toMatchObject({ kind: 'test', result: 'sent', recipient: cfg.mailbox });
+    expect((await loop.sendNow('LO', issueKey, 'first', confirmation, offHours.plus({ minutes: 10 }))).sent).toHaveLength(1);
+    expect(h.jira.status(issueKey)).toBe('primo contatto inviato');
+    expect(accepted.mock.calls.map(([row]) => [row.kind, row.result])).toEqual([['test', 'sent'], ['first', 'sent']]);
+  });
+});
+
+describe('1.4.2 commercial synchronization and approval safety', () => {
+  function commercialHarness(kind: 'first' | 'followup1' | 'followup2' = 'first') {
+    const h = harness();
+    const cfg = h.cfgs.LO!;
+    cfg.commercialWorkflow = { targets: { first: '201', followup1: '202', followup2: '203' }, automaticFromStatusIds: ['200', '201', '202'], protectedStatusIds: ['204', '205', '206', '207'] };
+    const status = { first: 'da contattare', followup1: 'primo contatto inviato', followup2: 'follow-up 1' } as const;
+    enqueue(h, 'LO', 1, 'tommaso.prova@example.test', status[kind], { status: { id: kind === 'first' ? '200' : kind === 'followup1' ? '201' : '202', name: 'Oportunidad' }, ...(kind === 'first' ? {} : { [fieldMap.nextSendAt]: T0.toUTC().toISO() }) });
+    return h;
+  }
+  it.each(['first', 'followup1', 'followup2'] as const)('transitions %s only after SMTP confirmation, using the live transition ID', async (kind) => {
+    const h = commercialHarness(kind);
+    const result = await h.loop.tick(T0);
+    expect(result.sent).toHaveLength(1);
+    const expected = { first: '1201', followup1: '1202', followup2: '1203' }[kind];
+    expect(h.jira.events.indexOf(`transition:${expected}`)).toBeGreaterThan(h.jira.events.indexOf('smtp'));
+    expect(h.jira.issues.get('LO-1')!.status).toMatchObject({ id: String(Number(expected) - 1000) });
+  });
+  it('SMTP failure never changes the commercial status or creates a commercial retry', async () => {
+    const h = commercialHarness();
+    h.smtp.send.mockRejectedValueOnce(new Error('SMTP failure'));
+    await h.loop.tick(T0);
+    expect(h.jira.events.some((event) => event.startsWith('transition:'))).toBe(false);
+    expect(h.jira.issues.get('LO-1')!.status).toMatchObject({ id: '200' });
+  });
+  it.each(['Caliente', 'En negociación', 'Ganado', 'Perdido'])('never overwrites %s even with incorrect automatic source configuration', async (name) => {
+    const h = commercialHarness();
+    h.jira.issues.get('LO-1')!.status = { id: '200', name };
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    expect(h.jira.events.some((event) => event.startsWith('transition:'))).toBe(false);
+    expect(h.jira.issues.get('LO-1')!.status).toEqual({ id: '200', name });
+  });
+  it('persists a failed transition and retries it after restart without SMTP', async () => {
+    const h = commercialHarness();
+    h.jira.transitionFailure = true;
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    h.jira.transitionFailure = false;
+    h.loop = new SendLoop(h.deps);
+    await h.loop.tick(T0.plus({ minutes: 1 }));
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(h.jira.issues.get('LO-1')!.status).toMatchObject({ id: '201' });
+  });
+  it('preserves the original email body when the comment fails and the process restarts', async () => {
+    const h = commercialHarness();
+    const add = h.jira.addComment.bind(h.jira);
+    let failing = true;
+    h.jira.addComment = async (key, body) => { if (failing) throw new Error('offline'); await add(key, body); };
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+    failing = false;
+    h.loop = new SendLoop(h.deps);
+    await h.loop.tick(T0.plus({ minutes: 1 }));
+    const activity = await readActivityWithText(h.jira.asClient(), 'LO-1');
+    expect(activity.filter((entry) => entry.direction === 'out' && !entry.note)).toHaveLength(1);
+    expect(activity[0]!.text).toContain('Ciao Mario');
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+  });
+  it('requires explicit approval of the current rendered Jira first email', async () => {
+    const h = commercialHarness();
+    const cfg = h.cfgs.LO!;
+    cfg.preparationMode = 'jira'; cfg.requireFirstApproval = true;
+    cfg.fieldMap.emailBody = 'customfield_51';
+    cfg.jiraContent = { subjectMode: 'fixed', fixedSubject: 'Test SOICOM', optOutLine: 'Reply STOP.' };
+    h.jira.issues.get('LO-1')!.customfield_51 = 'Tommaso Prova';
+    const retryAt = T0.minus({ minutes: 1 }).toUTC().toISO()!;
+    h.db.update(queue).set({ retryAt }).run();
+    await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    await h.loop.rebuild(T0);
+    expect(pending(h, 'LO-1')).toMatchObject({ state: 'pending', retryAt });
+    // Approval is bound to the exact preview. Changing the body invalidates it.
+    const { prepareJiraContent } = await import('../../../src/server/jira/content.js');
+    const { renderPreview } = await import('../../../src/server/mail/preview.js');
+    const lead = parseLead('LO', 'LO-1', h.jira.issues.get('LO-1')!, cfg)!;
+    const content = await prepareJiraContent(h.jira.asClient(), cfg, lead, 'first', 'Sales Acme');
+    await h.jira.setProperty('LO-1', 'lead-outreach.first-approval', { confirmation: renderPreview(cfg, 'Sales Acme', lead.email, content.subject, content.text).confirmation });
+    h.jira.issues.get('LO-1')!.customfield_51 = 'Testo cambiato dopo approvazione';
+    await h.loop.rebuild(T0);
+    await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    h.jira.issues.get('LO-1')!.customfield_51 = 'Tommaso Prova';
+    await h.loop.rebuild(T0);
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
+  });
+  it('blocks an AI follow-up with no original thread', async () => {
+    const h = commercialHarness('followup1');
+    h.jira.issues.get('LO-1')![fieldMap.threadIds] = null;
+    h.jira.comments = [];
+    expect((await h.loop.tick(T0)).sent).toHaveLength(0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
   });
 });

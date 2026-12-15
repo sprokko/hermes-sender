@@ -10,7 +10,7 @@ import type { Machine } from '../config/machine.js';
 import { MemorySecretStore } from '../config/secrets.js';
 import { openDb } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import { WebhookDispatcher } from '../events/webhooks.js';
+import { WebhookDispatcher, withEmailEvent } from '../events/webhooks.js';
 import type { DnsResolver } from '../health/dns-checks.js';
 import { HealthService } from '../health/service.js';
 import { JiraClient } from '../jira/client.js';
@@ -48,7 +48,7 @@ export const MOCK_BANNER = [
 const emptyResolver: DnsResolver = {
   resolveTxt: async () => [],
   resolveMx: async () => [],
-  resolve4: async () => [],
+  resolve4: async (host) => host === 'smtp.ionos.it' ? ['192.0.2.24', '192.0.2.25'] : [],
 };
 
 export interface MockApp {
@@ -61,7 +61,7 @@ export interface MockApp {
 export async function createMockApp(): Promise<MockApp> {
   const dir = mkdtempSync(join(tmpdir(), 'lead-outreach-mock-'));
   // Anything that still asks for the data directory gets the temporary one, never the real one.
-  process.env.LEAD_OUTREACH_DATA_DIR = dir;
+  process.env.HERMES_SENDER_DATA_DIR = dir;
 
   const db = openDb(join(dir, 'mock.sqlite'));
   const jira = createMockJira();
@@ -81,20 +81,20 @@ export async function createMockApp(): Promise<MockApp> {
   const jobs = new JobRunner(db, gen.handlers);
   jobs.start();
   // Real event bus and dispatcher, but the HTTP client is a fake that answers 200: mock mode never sends a real request.
-  const events = new EventBus(db);
   const webhooks = new WebhookDispatcher({
     db,
-    webhooks: () => current.webhooks ?? [],
+    webhooks: () => withEmailEvent(db, current.webhooks ?? []),
     secrets,
     fetch: (async () => new Response(null, { status: 200 })) as typeof fetch,
   });
+  const events = new EventBus(db, { persist: (event) => webhooks.persist(event) });
   events.subscribe((e) => webhooks.dispatch(e));
   const health = new HealthService(db, emptyResolver, () => new Date(), async () => 'ok', events);
   const control = new MockControl(client, machine, settings, db);
 
   // The lease of the space this PC holds is renewed like the real runtime does, so the demo stays stable.
   const renew = setInterval(() => {
-    for (const key of ['HCASA']) {
+    for (const key of ['HCASA', 'SOICOM']) {
       if (!(current.handedOverSpaces ?? []).includes(key)) void new LeaseManager(client, key, machine, { sleep: async () => undefined }).renew().catch(() => undefined);
     }
   }, 3 * 60_000);

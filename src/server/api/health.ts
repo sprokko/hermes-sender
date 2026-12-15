@@ -89,6 +89,15 @@ export const healthRoutes =
   async (app) => {
     app.get('/health/mailboxes', async () => listMailboxHealth(deps));
 
+    app.post('/health/mailboxes/:address/recheck', async (req) => {
+      const { address } = parse(addressParams, req.params);
+      const mailbox = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === address.toLowerCase());
+      if (!mailbox) throw new HttpError(404, 'mailbox-not-found', 'Casella non configurata');
+      if (!deps.health.runDnsChecks) throw new HttpError(409, 'health-unavailable', 'Controllo non disponibile');
+      await deps.health.runDnsChecks(mailbox);
+      return describeMailbox(deps, mailbox.address);
+    });
+
     app.post('/health/mailboxes/:address/pause', async (req) => setMailboxPaused(deps, parse(addressParams, req.params).address, true));
 
     app.post('/health/mailboxes/:address/resume', async (req) => setMailboxPaused(deps, parse(addressParams, req.params).address, false));

@@ -44,7 +44,7 @@ describe('findOrCreateConfigIssue', () => {
     expect(fake.issues).toHaveLength(1);
     expect(fake.issues[0]).toMatchObject({
       key,
-      summary: '[Lead Outreach] Configurazione',
+      summary: '[hermes sender] Configurazione',
       labels: ['lead-outreach-config'],
       issueType: 'Task',
     });

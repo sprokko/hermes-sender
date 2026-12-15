@@ -11,16 +11,16 @@ export type Db = BetterSQLite3Database<typeof schema> & { $client: Database.Data
 
 /** Runtime database file inside the per-user data directory. */
 export function defaultDbFile(): string {
-  return join(dataDir(), 'lead-outreach.sqlite');
+  return join(dataDir(), 'hermes-sender.sqlite');
 }
 
 /**
- * Migrations folder. Overridable with LEAD_OUTREACH_MIGRATIONS_DIR. The default
+ * Migrations folder. Overridable with HERMES_SENDER_MIGRATIONS_DIR. The default
  * is <project root>/drizzle, which is three levels up from both src/server/db
  * and dist/server/db.
  */
 function migrationsDir(): string {
-  const override = process.env.LEAD_OUTREACH_MIGRATIONS_DIR;
+  const override = process.env.HERMES_SENDER_MIGRATIONS_DIR;
   if (override) return override;
   return fileURLToPath(new URL('../../../drizzle', import.meta.url));
 }

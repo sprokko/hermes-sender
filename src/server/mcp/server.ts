@@ -7,7 +7,7 @@ import { buildTools, toolErrorText } from './tools.js';
 
 /** One MCP server instance with the 14 tools. Stateless: a new one serves each request. */
 export function createMcpServer(deps: ApiDeps): McpServer {
-  const server = new McpServer({ name: 'lead-outreach', version: '0.1.0' });
+  const server = new McpServer({ name: 'hermes-sender', version: '0.1.0' });
   for (const tool of buildTools(deps)) {
     server.registerTool(
       tool.name,
@@ -39,7 +39,7 @@ export function registerMcp(app: FastifyInstance, deps: ApiDeps, tokens: McpToke
     url: '/mcp',
     onRequest: async (req, reply) => {
       if (await tokens.verify(McpTokenStore.bearer(req.headers.authorization))) return undefined;
-      return reply.code(401).header('www-authenticate', 'Bearer realm="lead-outreach"').send({ error: 'unauthorized', message: 'Token MCP mancante o non valido' });
+      return reply.code(401).header('www-authenticate', 'Bearer realm="hermes-sender"').send({ error: 'unauthorized', message: 'Token MCP mancante o non valido' });
     },
     handler: async (req, reply) => {
       const server = createMcpServer(deps);

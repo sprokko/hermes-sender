@@ -1,3 +1,5 @@
+import { JiraSync } from '../components/JiraSync';
+import { lazy, Suspense } from 'react';
 import { api, type ConversationFilter } from '../api';
 import { Chip, Count } from '../components/Badges';
 import { leaseView } from '../components/lease';
@@ -7,10 +9,11 @@ import { Link, path } from '../router';
 import { useAsync } from '../useAsync';
 import { Conversations } from './Conversations';
 import { Health } from './Health';
-import { Leads } from './Leads';
 import { Queue } from './Queue';
 import { Settings } from './Settings';
 import { Templates } from './Templates';
+
+const Leads = lazy(() => import('./Leads').then((module) => ({ default: module.Leads })));
 
 export const SECTIONS = [
   { id: 'conversazioni', label: 'Conversazioni' },
@@ -68,7 +71,7 @@ export function SpaceLayout({ spaceKey, section, issueKey, filter }: Props) {
   };
 
   return (
-    <div className="page">
+    <div className={section === 'lead' ? 'page page-wide' : 'page'}>
       <header className="space-head">
         <div>
           <h1>{space.name}</h1>
@@ -76,11 +79,12 @@ export function SpaceLayout({ spaceKey, section, issueKey, filter }: Props) {
             {space.company} · casella <span className="mono">{space.mailbox}</span> · chiave <span className="mono">{space.key}</span>
           </p>
         </div>
+        <div className="stack-sm"><JiraSync key={spaceKey} spaceKey={spaceKey} onSynced={refresh} />
         <div className="meta" aria-label="Stato dello spazio">
           <Chip tone={lease.tone}>{lease.kind === 'this' ? 'Invia questo PC' : lease.kind === 'other' ? `Invia ${space.leaseHolder?.machineName}` : lease.kind === 'handedOver' ? 'Incarico passato' : 'Nessuno invia'}</Chip>
           {space.paused && <Chip tone="warn">In pausa</Chip>}
           <Chip tone={space.autoMode ? 'info' : undefined} plain={!space.autoMode}>{space.autoMode ? 'Modalità automatica' : 'Approvazione manuale'}</Chip>
-        </div>
+        </div></div>
       </header>
 
       <nav className="subnav" aria-label={`Sezioni di ${space.name}`}>
@@ -107,7 +111,7 @@ export function SpaceLayout({ spaceKey, section, issueKey, filter }: Props) {
       )}
 
       {section === 'conversazioni' && <Conversations spaceKey={spaceKey} filter={filter} issueKey={issueKey} onChanged={refresh} />}
-      {section === 'lead' && <Leads spaceKey={spaceKey} />}
+      {section === 'lead' && <Suspense fallback={<p className="muted">Caricamento lead…</p>}><Leads spaceKey={spaceKey} /></Suspense>}
       {section === 'coda' && <Queue spaceKey={spaceKey} />}
       {section === 'template' && <Templates spaceKey={spaceKey} />}
       {section === 'salute' && <Health spaceKey={spaceKey} />}
