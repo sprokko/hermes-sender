@@ -164,6 +164,10 @@ jobs:
         with:
           name: windows-release
           path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-isolated-review-1.4.2
+          path: release
       - shell: bash
         env:
           TAG: ${{ inputs.tag }}

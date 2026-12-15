@@ -101,6 +101,7 @@ internal static class Program
         {
             await lifecycle.WaitAsync();
             try { await StartCoreAsync(); }
+            catch (Exception e) { ShowError("Avvio non riuscito: " + e.Message); }
             finally { lifecycle.Release(); }
         }
 
@@ -222,7 +223,8 @@ internal static class Program
             if (!await PostAsync("api/version/quit")) return false;
             for (var attempt = 0; attempt < 130; attempt++)
             {
-                if (!await IsReadyAsync()) return true;
+                // The old launcher must finish too: a new one must not race its update/cleanup work.
+                if (!await IsReadyAsync() && launcher?.HasExited != false) return true;
                 await Task.Delay(1_000);
             }
             return false;
@@ -237,6 +239,7 @@ internal static class Program
                 launcher?.Dispose(); launcher = null;
                 await StartCoreAsync();
             }
+            catch (Exception e) { ShowError("Riavvio non riuscito: " + e.Message); }
             finally { lifecycle.Release(); }
         }
 

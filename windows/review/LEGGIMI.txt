@@ -1,4 +1,5 @@
-hermes sender 1.4.2 - PROVA ISOLATA (commit applicazione 8507c0a)
+hermes sender 1.4.2 - PROVA ISOLATA
+Il commit esatto dei sorgenti e gli hash della build sono nel collegamento "Verifica build".
 
 1. Installa e apri "hermes sender 1.4.2 - PROVA ISOLATA" dal menu Start.
 2. Si apre il browser su http://127.0.0.1:4782. Mantieni aperta la finestra della prova.

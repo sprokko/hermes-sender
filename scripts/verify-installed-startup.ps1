@@ -21,8 +21,8 @@ try {
     try { $health = Invoke-RestMethod 'http://127.0.0.1:4780/api/health' -TimeoutSec 2; break } catch { Start-Sleep -Milliseconds 400 }
   }
   if (!$health -or $health.version -ne '1.4.2' -or $health.mock) { throw 'Installed production app did not start on 4780' }
-  $home = Invoke-WebRequest 'http://127.0.0.1:4780/'
-  if ($home.StatusCode -ne 200 -or $home.Content -notmatch '<html|<!doctype html') { throw 'Installed UI is not served' }
+  $homeResponse = Invoke-WebRequest 'http://127.0.0.1:4780/'
+  if ($homeResponse.StatusCode -ne 200 -or $homeResponse.Content -notmatch '<html|<!doctype html') { throw 'Installed UI is not served' }
   $second = Start-Process (Join-Path $target 'hermes-sender.exe') -PassThru
   $third = Start-Process (Join-Path $target 'hermes-sender.exe') -PassThru
   if (!$second.WaitForExit(15000) -or !$third.WaitForExit(15000)) { throw 'Duplicate tray instances did not exit' }

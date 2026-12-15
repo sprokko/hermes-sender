@@ -22,8 +22,8 @@ try {
   if ($proof.sourceCommit -ne (git rev-parse HEAD)) { throw 'Wrong review commit' }
   $health = Invoke-RestMethod 'http://127.0.0.1:4782/api/health'
   if (!$health.mock -or $health.version -ne '1.4.2') { throw 'Mock mode is mandatory' }
-  $home = Invoke-WebRequest 'http://127.0.0.1:4782/'
-  if ($home.StatusCode -ne 200 -or $home.Content -notmatch 'PROVA ISOLATA') { throw 'Installed review UI missing' }
+  $homeResponse = Invoke-WebRequest 'http://127.0.0.1:4782/'
+  if ($homeResponse.StatusCode -ne 200 -or $homeResponse.Content -notmatch 'PROVA ISOLATA') { throw 'Installed review UI missing' }
   if ((Get-Content $sentinel -Raw).Trim() -ne $marker) { throw 'Stable data changed' }
   $second = Start-Process (Join-Path $target 'hermes-sender-review.exe') -PassThru
   # Close only the duplicate notification; no duplicate Node server may be spawned.

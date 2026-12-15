@@ -1,4 +1,4 @@
-// CI-only smoke: stable 1.4.0 updater and schema + actual Windows package, entirely synthetic data.
+// CI-only: original stable 1.4.1 package/updater (and 1.4.0 compatibility), synthetic data only.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -203,6 +203,15 @@ process.on('disconnect',()=>process.exit(0));
   assert.equal(space.handedOver, true);
   assert.deepEqual(space.leaseHolder, { machineName: lease.machineName, expiresAt: lease.expiresAt });
   await launcher.stop(); launcher = undefined;
+  // Reopen the actual updated installation on the same port and data directory.
+  launcher = createLauncher({ rootDir, dataDir, port,
+    env: { ...process.env, MOCK: '', PORT: String(port), HERMES_SENDER_HOME: rootDir, HERMES_SENDER_DATA_DIR: dataDir },
+    releasesUrl: `http://127.0.0.1:${releases.address().port}/releases/latest`, checkOnStart: false, checkIntervalMs: 0,
+    healthTimeoutMs: 30_000, healthIntervalMs: 100, shutdownTimeoutMs: 15_000, silentChild: true });
+  assert.equal((await launcher.start()).healthy, true, 'Updated installation did not restart');
+  assert.equal((await api('version')).version, version);
+  assert.equal((await fetch(`${base}/`)).status, 200);
+  await launcher.stop(); launcher = undefined;
   const migrated = new DatabaseSync(join(dataDir, 'hermes-sender.sqlite'), { readOnly: true });
   assert.ok(migrated.prepare('SELECT 1 FROM __drizzle_migrations WHERE created_at = ?').get(migration.when), 'The installed service did not apply the 1.4.2 migration');
   migrated.close();
@@ -217,7 +226,7 @@ process.on('disconnect',()=>process.exit(0));
   assert.equal(readdirSync(join(dataDir, 'backups')).length, 1);
   mkdirSync('reports', { recursive: true });
   writeFileSync(`reports/packaged-update-${previousVersion}.json`, JSON.stringify({ from: previousVersion, to: version, platform: 'win-x64', port, ui: 'HTTP 200', result: 'passed',
-    trigger: 'POST /api/version/check', originalUpdaterSha256: originalHash, checksum: 'passed', backup: 'passed',
+    trigger: 'POST /api/version/check', restart: 'passed', originalUpdaterSha256: originalHash, checksum: 'passed', backup: 'passed',
     settings: 'preserved', machine: 'preserved', jiraCredentials: 'preserved (synthetic)', ionosCredentials: 'preserved (synthetic)',
     mailboxes: 'preserved', jiraSpaces: 'preserved (simulated)', mappings: 'preserved', ai: 'preserved', templates: 'preserved', htmlSignature: 'preserved',
     sqliteMigration: 'passed', queue: 'preserved', sendingLease: 'preserved', sendHistory: 'preserved', conversations: 'preserved', commercialConfiguration: 'preserved', jiraWrites: 0, realEmails: 0 }, null, 2));
